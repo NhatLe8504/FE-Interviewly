@@ -39,6 +39,7 @@ const JOB_STATUSES: Record<JDJobSummary["status"], string> = {
   GENERATING: "Đang tạo câu hỏi",
   VALIDATING: "Đang kiểm tra câu hỏi",
   COMPLETED: "Sẵn sàng luyện",
+  needs_review: "Cần xác nhận thông tin JD",
   FAILED: "Tạo câu hỏi chưa thành công",
   RETRYING: "Đang thử lại",
 };

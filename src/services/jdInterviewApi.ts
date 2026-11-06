@@ -1,5 +1,24 @@
 import { request } from "./apiClient";
 
+export interface JDEvidenceItem {
+  id: string;
+  quote: string;
+  section?: string;
+}
+
+export interface JDContextV2 {
+  role_title: string;
+  seniority: string;
+  industry: string;
+  professional_domain?: string;
+  domain_confidence: number;
+  responsibilities: string[];
+  required_skills: string[];
+  evidence: JDEvidenceItem[];
+  analysis_status: "ready" | "needs_review" | "failed";
+  warnings: string[];
+}
+
 export interface ScriptItem {
   order_index: number;
   section_type: string;
@@ -11,13 +30,31 @@ export interface ScriptItem {
   red_flags: string[];
   sample_good_answer?: string | null;
   follow_up_probes: string[];
+  stage_key?: "warmup" | "technical" | "closing";
+  subtype?: string;
+  jd_evidence_ids?: string[];
+  source?: "generated" | "reviewed_fallback";
+}
+
+export interface JDVariantV2 {
+  variant_id: string;
+  status: "draft" | "validated" | "selected";
+  quality_score: number;
+  warnings: string[];
+  stage_pools: {
+    warmup?: ScriptItem[];
+    technical?: ScriptItem[];
+    closing?: ScriptItem[];
+  };
 }
 
 export interface InterviewScriptResult {
-  script_id: string;
+  script_id: string | null;
   job_id: string;
   role: string;
   seniority: string;
+  industry?: string;
+  professional_domain?: string;
   company_name?: string;
   company_logo_url?: string | null;
   company_banner_url?: string | null;
@@ -29,20 +66,26 @@ export interface InterviewScriptResult {
   estimated_minutes: number;
   questions: ScriptItem[];
   warnings: string[];
+  selected_variant_id?: string | null;
+  schema_version?: number;
+  variants?: JDVariantV2[];
+  context?: JDContextV2 | null;
 }
 
 export interface JDJobStatusResponse {
   job_id: string;
-  status: "PENDING" | "INGESTING" | "NORMALIZED" | "ANALYZING" | "PLANNING" | "GENERATING" | "VALIDATING" | "COMPLETED" | "FAILED" | "RETRYING";
+  status: "PENDING" | "INGESTING" | "NORMALIZED" | "ANALYZING" | "PLANNING" | "GENERATING" | "VALIDATING" | "COMPLETED" | "FAILED" | "RETRYING" | "needs_review";
   stage: string;
   progress_pct: number;
   result?: InterviewScriptResult | null;
   error?: string | null;
+  warnings?: string[];
+  can_edit?: boolean;
 }
 
 export interface JDJobSummary {
   job_id: string;
-  status: "PENDING" | "INGESTING" | "NORMALIZED" | "ANALYZING" | "PLANNING" | "GENERATING" | "VALIDATING" | "COMPLETED" | "FAILED" | "RETRYING";
+  status: "PENDING" | "INGESTING" | "NORMALIZED" | "ANALYZING" | "PLANNING" | "GENERATING" | "VALIDATING" | "COMPLETED" | "FAILED" | "RETRYING" | "needs_review";
   stage: string;
   progress_pct: number;
   source_type: string;
@@ -61,14 +104,17 @@ export interface JDJobSummary {
   created_at?: string | null;
   is_public?: boolean;
   error?: string | null;
+  schema_version?: number;
 }
 
 export interface JDStartSessionResponse {
   session_id: number;
   first_question: string;
-  script_id: string;
+  script_id: string | null;
+  variant_id?: string | null;
   role: string;
   seniority: string;
+  industry?: string;
   company_name?: string;
   company_logo_url?: string | null;
   origin_job_id?: string | null;
@@ -92,7 +138,7 @@ export const jdInterviewApi = {
     durationMinutes = 45,
     difficulty?: number,
     language = "vi",
-    isPublic = true
+    isPublic = false
   ): Promise<JDJobStatusResponse> => {
     return request<JDJobStatusResponse>("/api/v1/interviews/from-jd/text", {
       method: "POST",
@@ -111,7 +157,7 @@ export const jdInterviewApi = {
     durationMinutes = 45,
     difficulty?: number,
     language = "vi",
-    isPublic = true
+    isPublic = false
   ): Promise<JDJobStatusResponse> => {
     return request<JDJobStatusResponse>("/api/v1/interviews/from-jd/url", {
       method: "POST",
@@ -130,7 +176,7 @@ export const jdInterviewApi = {
     durationMinutes = 45,
     difficulty?: number,
     language = "vi",
-    isPublic = true
+    isPublic = false
   ): Promise<JDJobStatusResponse> => {
     const formData = new FormData();
     formData.append("file", file);
@@ -165,12 +211,45 @@ export const jdInterviewApi = {
     });
   },
 
+  reviewContext: async (
+    jobId: string,
+    payload: {
+      role_title?: string;
+      seniority?: string;
+      industry?: string;
+      professional_domain?: string;
+      company?: string;
+      responsibilities?: string[];
+      required_skills?: string[];
+    }
+  ): Promise<JDJobStatusResponse> => {
+    return request<JDJobStatusResponse>(`/api/v1/interviews/from-jd/jobs/${jobId}/review-context`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  selectVariant: async (
+    jobId: string,
+    variantId: string
+  ): Promise<{ status: string; selected_variant_id: string }> => {
+    return request<{ status: string; selected_variant_id: string }>(
+      `/api/v1/interviews/from-jd/jobs/${jobId}/select-variant`,
+      {
+        method: "POST",
+        body: JSON.stringify({ variant_id: variantId }),
+      }
+    );
+  },
+
   startSession: async (
     jobId: string,
     mode: "text" | "voice" = "text",
     bargeInEnabled = true,
     selectedStages?: string[],
-    stageConfigs?: any[]
+    stageConfigs?: any[],
+    variantId?: string,
+    plannedQuestionIds?: string[]
   ): Promise<JDStartSessionResponse> => {
     return request<JDStartSessionResponse>(`/api/v1/interviews/from-jd/jobs/${jobId}/start-session`, {
       method: "POST",
@@ -179,6 +258,8 @@ export const jdInterviewApi = {
         barge_in_enabled: bargeInEnabled,
         selected_stages: selectedStages,
         stage_configs: stageConfigs,
+        variant_id: variantId,
+        planned_question_ids: plannedQuestionIds,
       }),
     });
   },

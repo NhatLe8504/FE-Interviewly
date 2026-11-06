@@ -13,6 +13,7 @@ interface QuestionBankDrawerProps {
   selectedQuestionIds: number[];
   onSelectedQuestionIdsChange: (questionIds: number[]) => void;
   onClose: () => void;
+  customQuestions?: QuestionOut[];
 }
 
 const PAGE_SIZE = 30;
@@ -36,6 +37,7 @@ export function QuestionBankDrawer({
   selectedQuestionIds,
   onSelectedQuestionIdsChange,
   onClose,
+  customQuestions,
 }: QuestionBankDrawerProps) {
   const [questions, setQuestions] = useState<QuestionOut[]>([]);
   const [total, setTotal] = useState(0);
@@ -80,7 +82,26 @@ export function QuestionBankDrawer({
   );
 
   useEffect(() => {
+    if (customQuestions !== undefined) {
+      let filtered = customQuestions;
+      if (questionType !== "all") {
+        filtered = filtered.filter((q) => q.question_type === questionType);
+      }
+      if (submittedSearch) {
+        const query = submittedSearch.toLowerCase();
+        filtered = filtered.filter((q) =>
+          q.question_text.toLowerCase().includes(query)
+        );
+      }
+      setQuestions(filtered);
+      setTotal(filtered.length);
+      setOffset(0);
+      setIsLoading(false);
+      return;
+    }
+
     let isSubscribed = true;
+    setIsLoading(true);
     catalogApi.getQuestionsForSelection({
       language,
       type: questionType,
@@ -105,7 +126,7 @@ export function QuestionBankDrawer({
     return () => {
       isSubscribed = false;
     };
-  }, [language, questionType, submittedSearch]);
+  }, [customQuestions, language, questionType, submittedSearch]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -141,8 +162,14 @@ export function QuestionBankDrawer({
       >
         <header className={styles.drawerHeader}>
           <div>
-            <h2 id="question-bank-title">Question Bank · {getStageLabel(stageKey)}</h2>
-            <p>Chỉ các câu hỏi đang hoạt động, đã được duyệt mới có thể dùng trong phiên.</p>
+            <h2 id="question-bank-title">
+              {customQuestions !== undefined ? "Bộ câu hỏi JD" : "Question Bank"} · {getStageLabel(stageKey)}
+            </h2>
+            <p>
+              {customQuestions !== undefined
+                ? "Danh sách câu hỏi được thiết kế riêng từ bản mô tả công việc (JD) cho chặng này."
+                : "Chỉ các câu hỏi đang hoạt động, đã được duyệt mới có thể dùng trong phiên."}
+            </p>
           </div>
           <Button variant="home-quiet" size="home-compact" type="button" aria-label="Đóng Question Bank" onClick={onClose}>
             <X size={18} aria-hidden="true" />

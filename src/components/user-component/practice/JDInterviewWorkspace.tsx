@@ -21,8 +21,18 @@ import {
   SlidersHorizontal,
   Globe,
   Lock,
+  Edit3,
+  Bookmark,
+  Check,
+  Sparkles,
 } from "lucide-react";
-import { jdInterviewApi, JDJobStatusResponse, InterviewScriptResult, ScriptItem } from "@/services/jdInterviewApi";
+import {
+  jdInterviewApi,
+  JDJobStatusResponse,
+  InterviewScriptResult,
+  ScriptItem,
+  JDVariantV2,
+} from "@/services/jdInterviewApi";
 import { Button } from "@/components/ui/button";
 import { PageMascot } from "@/components/user-component/common/PageMascot";
 import styles from "./jdInterviewWorkspace.module.css";
@@ -41,9 +51,9 @@ export function JDInterviewWorkspace() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Options
+  // Options: default isPublic to FALSE as required
   const [durationMinutes, setDurationMinutes] = useState(45);
-  const [isPublic, setIsPublic] = useState(true);
+  const [isPublic, setIsPublic] = useState(false);
 
   // Workflow state
   const [jobId, setJobId] = useState<string | null>(queryJobId || null);
@@ -59,12 +69,23 @@ export function JDInterviewWorkspace() {
   const [isStartingSession, setIsStartingSession] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  // Review & Context editing state
+  const [isEditingContext, setIsEditingContext] = useState(false);
+  const [editRoleTitle, setEditRoleTitle] = useState("");
+  const [editSeniority, setEditSeniority] = useState("junior");
+  const [editIndustry, setEditIndustry] = useState("");
+  const [editProfessionalDomain, setEditProfessionalDomain] = useState("");
+  const [isSubmittingReview, setIsSubmittingReview] = useState(false);
+
+  // Question navigation and filtering
   const [expandedQuestionIdx, setExpandedQuestionIdx] = useState<number | null>(0);
+  const [activeStageFilter, setActiveStageFilter] = useState<"all" | "warmup" | "technical" | "closing">("all");
+  const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
 
   // Status Polling Effect
   useEffect(() => {
     if (!jobId) return;
-    if (jobState?.status === "COMPLETED") return;
+    if (jobState?.status === "COMPLETED" || jobState?.status === "needs_review") return;
 
     let isStopped = false;
     const interval = setInterval(async () => {
@@ -73,11 +94,21 @@ export function JDInterviewWorkspace() {
         const res = await jdInterviewApi.getJobStatus(jobId);
         if (isStopped) return;
         setJobState(res);
+
+        if (res.result) {
+          if (res.result.selected_variant_id && !selectedVariantId) {
+            setSelectedVariantId(res.result.selected_variant_id);
+          }
+          if (res.status === "needs_review" || res.status === "COMPLETED") {
+            setEditRoleTitle(res.result.role || "");
+            setEditSeniority(res.result.seniority || "junior");
+            setEditIndustry(res.result.industry || "");
+            setEditProfessionalDomain(res.result.professional_domain || res.result.context?.professional_domain || res.result.industry || "");
+          }
+        }
+
         if (res.status === "FAILED") {
-          setJobState(null);
-          setJobId(null);
-          setErrorMessage("Yêu cầu đã được hoàn tác; bạn có thể gửi lại mô tả công việc.");
-          router.replace("/practice/new");
+          setErrorMessage(res.error || "Quá trình phân tích JD không đạt tiêu chuẩn kiểm định chất lượng.");
         }
       } catch (err: any) {
         console.error("Polling error:", err);
@@ -109,7 +140,7 @@ export function JDInterviewWorkspace() {
       isStopped = true;
       clearInterval(interval);
     };
-  }, [jobId, jobState?.status, router]);
+  }, [jobId, jobState?.status, router, selectedVariantId]);
 
   const handleStartGeneration = async () => {
     setErrorMessage(null);
@@ -156,11 +187,50 @@ export function JDInterviewWorkspace() {
     }
   };
 
+  const handleConfirmReview = async () => {
+    if (!jobId) return;
+    setIsSubmittingReview(true);
+    setErrorMessage(null);
+    try {
+      const updated = await jdInterviewApi.reviewContext(jobId, {
+        role_title: editRoleTitle,
+        seniority: editSeniority,
+        industry: editIndustry,
+        professional_domain: editProfessionalDomain,
+      });
+      setJobState(updated);
+      setIsEditingContext(false);
+    } catch (err: any) {
+      setErrorMessage(err?.message || "Không thể cập nhật thông tin vai trò tuyển dụng.");
+    } finally {
+      setIsSubmittingReview(false);
+    }
+  };
+
+  const handleSelectVariant = async (variantId: string) => {
+    if (!jobId) return;
+    try {
+      await jdInterviewApi.selectVariant(jobId, variantId);
+      setSelectedVariantId(variantId);
+      const refreshed = await jdInterviewApi.getJobStatus(jobId);
+      setJobState(refreshed);
+    } catch (err: any) {
+      console.error("Failed to select variant:", err);
+    }
+  };
+
   const handleLaunchInterview = async () => {
     if (!jobId) return;
     setIsStartingSession(true);
     try {
-      const sess = await jdInterviewApi.startSession(jobId);
+      const sess = await jdInterviewApi.startSession(
+        jobId,
+        "text",
+        true,
+        ["warmup", "technical", "closing"],
+        undefined,
+        selectedVariantId || undefined
+      );
       if (sess && sess.session_id) {
         try {
           sessionStorage.setItem(
@@ -197,26 +267,30 @@ export function JDInterviewWorkspace() {
 
   const scriptResult: InterviewScriptResult | null = jobState?.result || null;
 
+  // Filter questions based on stage tab
+  const displayedQuestions = (scriptResult?.questions || []).filter((q) => {
+    if (activeStageFilter === "all") return true;
+    const stage = q.stage_key || (q.section_type === "introduction" ? "warmup" : q.section_type === "closing" ? "closing" : "technical");
+    return stage === activeStageFilter;
+  });
+
   return (
     <div className={styles.workspace}>
       {/* Configuration & Input Card */}
-        <div className={styles.introHeader}>
-          <div>
-            <p className={styles.eyebrow}>MỘT BUỔI LUYỆN, ĐÚNG TRỌNG TÂM</p>
-            <h1 className={styles.title}>
-              Bắt đầu từ <em>công việc bạn muốn.</em>
-            </h1>
-            <p className={styles.intro}>
-              Thêm mô tả công việc để AI chuẩn bị câu hỏi theo vị trí bạn đang ứng tuyển.
-              JD tiếng Việt hay tiếng Anh đều được. Khi vào phòng, bạn chọn ngôn ngữ phỏng vấn
-              và trả lời bằng giọng nói hoặc văn bản — theo cách thoải mái nhất.
-            </p>
-          </div>
-          <PageMascot
-            size={96}
-            className={styles.mascot}
-          />
+      <div className={styles.introHeader}>
+        <div>
+          <p className={styles.eyebrow}>MỘT BUỔI LUYỆN, ĐÚNG TRỌNG TÂM</p>
+          <h1 className={styles.title}>
+            Bắt đầu từ <em>công việc bạn muốn.</em>
+          </h1>
+          <p className={styles.intro}>
+            Thêm mô tả công việc (JD) để AI chuẩn bị bộ câu hỏi theo vị trí và ngành nghề tuyển dụng thực tế.
+            Câu hỏi được phân bổ theo 3 chặng: Mở đầu, Chuyên môn thực chiến và Chào kết.
+          </p>
         </div>
+        <PageMascot size={96} className={styles.mascot} />
+      </div>
+
       <div className={`portal-panel ${styles.card}`}>
         {/* Input Method Tabs */}
         <div className={styles.inputSection}>
@@ -254,14 +328,14 @@ export function JDInterviewWorkspace() {
           {activeTab === "text" && (
             <div className="space-y-2">
               <label htmlFor="jd-textarea" className="portal-field-label">
-                Nội dung mô tả công việc
+                Nội dung mô tả công việc (JD)
               </label>
               <textarea
                 id="jd-textarea"
                 rows={7}
                 value={jdText}
                 onChange={(e) => setJdText(e.target.value)}
-                placeholder="Dán toàn bộ nội dung tin tuyển dụng vào đây... Ví dụ: Vị trí Senior Backend Engineer, 3 năm kinh nghiệm Python, FastAPI, PostgreSQL..."
+                placeholder="Dán toàn bộ nội dung tin tuyển dụng vào đây (Kế toán, Marketing, Phần mềm, Bán hàng, Nhân sự...)"
                 className="portal-input"
                 aria-describedby="jd-text-help"
               />
@@ -273,7 +347,7 @@ export function JDInterviewWorkspace() {
           {activeTab === "url" && (
             <div className="space-y-2">
               <label htmlFor="jd-url-input" className="portal-field-label">
-                Đường dẫn liên kết bài đăng tuyển dụng công khai
+                Đường dẫn bài đăng tuyển dụng công khai
               </label>
               <input
                 id="jd-url-input"
@@ -312,7 +386,7 @@ export function JDInterviewWorkspace() {
               >
                 <UploadCloud size={24} aria-hidden="true" />
                 <span className={styles.fileName}>{selectedFile ? selectedFile.name : "Chọn tệp mô tả công việc"}</span>
-                <span id="jd-file-help" className="portal-help-text">PDF, DOCX, TXT hoặc Markdown · Tối đa 10MB</span>
+                <span id="jd-file-help" className="portal-help-text">PDF, DOCX, TXT hoặc Markdown · Tối đa 5MB</span>
               </button>
             </div>
           )}
@@ -343,30 +417,29 @@ export function JDInterviewWorkspace() {
               <Button
                 type="button"
                 variant="home-choice"
-                onClick={() => setIsPublic(true)}
-                className="flex-1"
-                aria-pressed={isPublic}
-              >
-                <Globe size={14} className="mr-1.5 inline-block text-[#2563eb]" />
-                Công khai
-              </Button>
-              <Button
-                type="button"
-                variant="home-choice"
                 onClick={() => setIsPublic(false)}
                 className="flex-1"
                 aria-pressed={!isPublic}
               >
                 <Lock size={14} className="mr-1.5 inline-block text-[#64748b]" />
-                Riêng tư
+                Riêng tư (Mặc định)
+              </Button>
+              <Button
+                type="button"
+                variant="home-choice"
+                onClick={() => setIsPublic(true)}
+                className="flex-1"
+                aria-pressed={isPublic}
+              >
+                <Globe size={14} className="mr-1.5 inline-block text-[#2563eb]" />
+                Chia sẻ cộng đồng
               </Button>
             </div>
           </div>
         </div>
 
         <div className={styles.roomNote}>
-          <p>{isPublic ? "Bộ đề sẽ được chia sẻ cho cộng đồng cùng luyện tập." : "Bộ đề chỉ lưu riêng trong không gian của bạn."}</p>
-          <span>Ngôn ngữ phỏng vấn và hình thức trả lời (giọng nói / văn bản) có thể chọn ngay trong phòng luyện.</span>
+          <p>{isPublic ? "Bộ đề sẽ được chia sẻ cho cộng đồng cùng luyện tập." : "Bộ đề chỉ lưu riêng trong tài khoản của bạn."}</p>
         </div>
 
         {/* Error Alert */}
@@ -382,26 +455,118 @@ export function JDInterviewWorkspace() {
           <Button
             type="button"
             variant="home-primary"
-            disabled={isSubmitting || (jobState?.status && jobState.status !== "COMPLETED")}
+            disabled={isSubmitting || (jobState?.status && !["COMPLETED", "FAILED", "needs_review"].includes(jobState.status))}
             onClick={handleStartGeneration}
             className={styles.submitAction}
           >
             {isSubmitting ? (
               <>
                 <Loader2 className="size-4 animate-spin" />
-                <span>Đang gửi yêu cầu...</span>
+                <span>Đang phân tích mô tả công việc...</span>
               </>
             ) : (
               <>
-                <span>Tạo câu hỏi phỏng vấn</span>
+                <Sparkles className="size-4 mr-1.5" />
+                <span>Tạo câu hỏi phỏng vấn từ JD</span>
               </>
             )}
           </Button>
         </div>
       </div>
 
+      {/* Needs Review Interactive Panel */}
+      {(jobState?.status === "needs_review" || isEditingContext) && (
+        <div className="p-5 rounded-2xl bg-amber-500/10 border-2 border-amber-500/30 space-y-4">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="size-6 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <h3 className="font-bold text-base text-amber-900 dark:text-amber-200">
+                Xác nhận thông tin vai trò phỏng vấn
+              </h3>
+              <p className="text-xs text-amber-800 dark:text-amber-300 leading-relaxed">
+                Kiểm tra chuyên môn của vị trí và lĩnh vực doanh nghiệp. Chuyên môn quyết định bộ câu hỏi; lĩnh vực công ty chỉ là bối cảnh.
+              </p>
+            </div>
+          </div>
+
+          {jobState?.warnings && jobState.warnings.length > 0 && (
+            <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-500/25 space-y-1 text-xs text-amber-900 dark:text-amber-300">
+              <span className="font-bold">Lưu ý phát hiện từ JD:</span>
+              <ul className="list-disc list-inside space-y-0.5">
+                {jobState?.warnings?.map((w, idx) => (
+                  <li key={idx}>{w}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="text-xs font-bold text-foreground">Chức danh công việc</label>
+              <input
+                type="text"
+                value={editRoleTitle}
+                onChange={(e) => setEditRoleTitle(e.target.value)}
+                placeholder="VD: Chuyên viên Kế toán Tổng hợp"
+                className="portal-input text-xs"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-bold text-foreground">Cấp độ kinh nghiệm</label>
+              <select
+                value={editSeniority}
+                onChange={(e) => setEditSeniority(e.target.value)}
+                className="portal-input text-xs"
+              >
+                <option value="intern">Thực tập sinh (Intern)</option>
+                <option value="fresher">Mới tốt nghiệp (Fresher)</option>
+                <option value="junior">Junior (1-2 năm)</option>
+                <option value="mid">Mid-level (2-4 năm)</option>
+                <option value="senior">Senior (4+ năm)</option>
+                <option value="lead">Trưởng nhóm / Quản lý (Lead/Manager)</option>
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-bold text-foreground">Lĩnh vực công ty (bối cảnh)</label>
+              <input
+                type="text"
+                value={editIndustry}
+                onChange={(e) => setEditIndustry(e.target.value)}
+                placeholder="VD: Ngân hàng"
+                className="portal-input text-xs"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-bold text-foreground">Chuyên môn vị trí phỏng vấn</label>
+              <input type="text" value={editProfessionalDomain} onChange={(e) => setEditProfessionalDomain(e.target.value)} placeholder="VD: Backend / AI Engineering" className="portal-input text-xs" />
+            </div>
+          </div>
+
+          <div className="flex justify-end pt-2">
+            <Button
+              type="button"
+              variant="home-primary"
+              disabled={isSubmittingReview || !editRoleTitle.trim()}
+              onClick={handleConfirmReview}
+            >
+              {isSubmittingReview ? (
+                <>
+                  <Loader2 className="size-4 animate-spin" />
+                  <span>Đang cập nhật & tạo bộ đề...</span>
+                </>
+              ) : (
+                <>
+                  <Check className="size-4 mr-1.5" />
+                  <span>Xác nhận & Hoàn thiện kịch bản</span>
+                </>
+              )}
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* Progress Stepper & Live State */}
-      {jobState && (
+      {jobState && jobState.status !== "needs_review" && (
         <div className={`portal-panel ${styles.card}`}>
           <div className={styles.progressHeader}>
             <div className="flex items-center gap-3">
@@ -418,6 +583,10 @@ export function JDInterviewWorkspace() {
               <span className={`${styles.progressStatus} ${styles.statusReady}`}>
                 <CheckCircle2 className="size-3.5" /> Hoàn thành
               </span>
+            ) : jobState.status === "FAILED" ? (
+              <span className={`${styles.progressStatus} text-rose-600 bg-rose-500/10`}>
+                <AlertTriangle className="size-3.5" /> Không đạt
+              </span>
             ) : (
               <span className={styles.progressStatus}>
                 <Loader2 className="size-3.5 animate-spin" /> Đang xử lý
@@ -425,33 +594,28 @@ export function JDInterviewWorkspace() {
             )}
           </div>
 
-          {/* Progress Bar */}
-          <div className={styles.progressTrack} role="progressbar" aria-label="Chuẩn bị câu hỏi phỏng vấn" aria-valuemin={0} aria-valuemax={100} aria-valuenow={jobState.progress_pct}>
-            <div
-              className={styles.progressFill}
-              style={{ width: `${jobState.progress_pct}%` }}
-            />
+          <div className={styles.progressTrack} role="progressbar" aria-valuenow={jobState.progress_pct} aria-valuemin={0} aria-valuemax={100}>
+            <div className={styles.progressFill} style={{ width: `${jobState.progress_pct}%` }} />
           </div>
 
-          {/* Stepper details */}
           <div className={styles.stepsGrid}>
             <div className={styles.step} data-complete={jobState.progress_pct >= 25}>
-              1. Đọc mô tả công việc
+              1. Đọc văn bản JD
             </div>
             <div className={styles.step} data-complete={jobState.progress_pct >= 45}>
-              2. Phân tích yêu cầu
+              2. Trích xuất năng lực & bằng chứng
             </div>
             <div className={styles.step} data-complete={jobState.progress_pct >= 85}>
-              3. Chuẩn bị câu hỏi
+              3. Sinh các biến thể bộ đề
             </div>
             <div className={styles.step} data-complete={jobState.progress_pct >= 100}>
-              4. Kiểm tra nội dung
+              4. Kiểm định chất lượng
             </div>
           </div>
         </div>
       )}
 
-      {/* Blueprint & Script Review Section (Once Completed) */}
+      {/* Blueprint & Script Review Section */}
       {scriptResult && (
         <div className={`portal-panel ${styles.card}`}>
           <div className={styles.resultHeader}>
@@ -461,20 +625,34 @@ export function JDInterviewWorkspace() {
                 <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-primary/10 text-primary border border-primary/20">
                   {scriptResult.seniority}
                 </span>
+                {scriptResult.professional_domain && (
+                  <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-primary/10 text-primary border">Chuyên môn: {scriptResult.professional_domain}</span>
+                )}
+                {scriptResult.industry && (
+                  <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-muted text-muted-foreground border">
+                    Bối cảnh: {scriptResult.industry}
+                  </span>
+                )}
+                {scriptResult.schema_version === 1 && (
+                  <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20">
+                    Bản cũ (Legacy)
+                  </span>
+                )}
               </div>
               <div className={styles.resultMeta}>
                 <span className="flex items-center gap-1">
                   <HelpCircle className="size-3.5" />
-                  {scriptResult.total_questions} câu hỏi tuyển chọn
+                  {scriptResult.total_questions} câu trong kho JD (mỗi phiên chọn một phần)
                 </span>
                 <span className="flex items-center gap-1">
                   <Clock className="size-3.5" />
-                  ~{scriptResult.estimated_minutes} phút phỏng vấn
+                  ~{scriptResult.estimated_minutes} phút mỗi phiên
                 </span>
               </div>
             </div>
 
             <div className={styles.resultActions}>
+              {jobState?.can_edit && <Button type="button" variant="home-outline" onClick={() => setIsEditingContext(true)}>Chỉnh chuyên môn & bối cảnh</Button>}
               <Button
                 type="button"
                 variant="home-primary"
@@ -500,42 +678,102 @@ export function JDInterviewWorkspace() {
             </div>
           </div>
 
+          {/* Variants Selector */}
+          {scriptResult.variants && scriptResult.variants.length > 1 && (
+            <div className="p-3 rounded-xl bg-muted/40 border space-y-2 mb-4">
+              <span className="text-xs font-bold text-muted-foreground flex items-center gap-1.5">
+                <Layers className="size-3.5" /> Chọn biến thể bộ đề phỏng vấn:
+              </span>
+              <div className="flex gap-2 flex-wrap">
+                {scriptResult.variants.map((v, vIdx) => {
+                  const isSelected = (selectedVariantId || scriptResult.selected_variant_id) === v.variant_id;
+                  return (
+                    <button
+                      key={v.variant_id}
+                      type="button"
+                      onClick={() => handleSelectVariant(v.variant_id)}
+                      disabled={v.status !== "validated"}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+                        isSelected
+                          ? "bg-primary text-primary-foreground border-primary shadow-sm"
+                          : "bg-background text-muted-foreground border-border hover:border-primary/50"
+                      } ${v.status !== "validated" ? "cursor-not-allowed opacity-50" : ""}`}
+                    >
+                      Biến thể {vIdx + 1} ({v.status === "validated" ? "Đã kiểm định" : "Bản thảo"} · ĐCL: {Math.round(v.quality_score * 100)}%)
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Stage Tabs Filter */}
+          <div className="flex items-center gap-2 border-b border-border pb-3 mb-4">
+            <span className="text-xs font-bold text-muted-foreground mr-1">Chặng:</span>
+            {[
+              { id: "all", label: "Tất cả" },
+              { id: "warmup", label: "1. Khởi động" },
+              { id: "technical", label: "2. Chuyên môn" },
+              { id: "closing", label: "3. Kết thúc" },
+            ].map((st) => (
+              <button
+                key={st.id}
+                type="button"
+                onClick={() => setActiveStageFilter(st.id as any)}
+                className={`px-3 py-1 rounded-full text-xs font-medium transition-colors ${
+                  activeStageFilter === st.id
+                    ? "bg-primary text-primary-foreground font-bold"
+                    : "bg-muted text-muted-foreground hover:bg-muted/80"
+                }`}
+              >
+                {st.label}
+              </button>
+            ))}
+          </div>
+
           {/* Questions Accordion List */}
           <div className={styles.questionsList}>
-            <h4 className={styles.questionsHeading}>
-              Những câu hỏi bạn sẽ luyện
-            </h4>
-
-            {scriptResult.questions.map((item, idx) => {
+            {displayedQuestions.map((item, idx) => {
               const isExpanded = expandedQuestionIdx === idx;
+              const subtypeLabel = {
+                introduction: "Mở đầu",
+                domain_knowledge: "Nghiệp vụ",
+                scenario: "Tình huống",
+                behavioral: "Hành vi STAR",
+                closing: "Chào kết",
+              }[item.subtype || ""] || item.section_type;
+
               return (
-                <div
-                  key={idx}
-                  className={styles.questionCard}
-                >
+                <div key={idx} className={styles.questionCard}>
                   <button
                     type="button"
                     onClick={() => setExpandedQuestionIdx(isExpanded ? null : idx)}
                     className={styles.questionToggle}
                     aria-expanded={isExpanded}
-                    aria-controls={`jd-question-${item.order_index}`}
                   >
                     <div className="space-y-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-mono text-xs font-bold text-primary tabular-nums">
                           #{item.order_index}
                         </span>
-                        <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-muted text-muted-foreground capitalize border">
-                          {item.section_type}
+                        <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-primary/10 text-primary border border-primary/20">
+                          {subtypeLabel}
                         </span>
+                        {item.source === "reviewed_fallback" ? (
+                          <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20">
+                            Gợi ý rà soát
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
+                            Sinh từ JD
+                          </span>
+                        )}
                         <span className="text-[11px] font-medium text-muted-foreground truncate">
                           {item.competency_name}
                         </span>
                         <span className={styles.difficultyLabel}>Độ khó {item.difficulty}/5</span>
                       </div>
-                      <p className={styles.questionTitle}>
-                        {item.question_text}
-                      </p>
+                      <p className={styles.questionTitle}>{item.question_text}</p>
                     </div>
 
                     <div className="size-6 shrink-0 rounded-full bg-muted/60 flex items-center justify-center text-muted-foreground mt-0.5">
@@ -544,11 +782,29 @@ export function JDInterviewWorkspace() {
                   </button>
 
                   {isExpanded && (
-                    <div id={`jd-question-${item.order_index}`} className={styles.questionDetails}>
+                    <div className={styles.questionDetails}>
                       {item.rationale && (
                         <div>
                           <span className="font-bold text-muted-foreground text-[11px]">Mục đích câu hỏi từ JD:</span>
                           <p className="text-foreground leading-relaxed mt-0.5">{item.rationale}</p>
+                        </div>
+                      )}
+
+                      {/* Evidence citation from JD */}
+                      {item.jd_evidence_ids && item.jd_evidence_ids.length > 0 && scriptResult.context?.evidence && (
+                        <div className="p-2.5 rounded-lg bg-muted/60 border border-border/80 space-y-1 text-xs">
+                          <span className="font-bold text-muted-foreground flex items-center gap-1.5">
+                            <Bookmark className="size-3.5 text-primary" /> Bằng chứng trích xuất từ JD:
+                          </span>
+                          {item.jd_evidence_ids.map((evId) => {
+                            const foundEv = scriptResult.context?.evidence?.find((e) => e.id === evId);
+                            if (!foundEv) return null;
+                            return (
+                              <p key={evId} className="text-muted-foreground italic pl-3 border-l-2 border-primary/40">
+                                &ldquo;{foundEv.quote}&rdquo; ({foundEv.section || "Nội dung JD"})
+                              </p>
+                            );
+                          })}
                         </div>
                       )}
 
@@ -582,14 +838,14 @@ export function JDInterviewWorkspace() {
 
                       {item.sample_good_answer && (
                         <div className="p-3 rounded-xl bg-primary/5 border border-primary/20 space-y-1">
-                          <span className="font-bold text-primary text-[11px]">Gợi ý trả lời theo loại câu hỏi:</span>
+                          <span className="font-bold text-primary text-[11px]">Gợi ý trả lời:</span>
                           <p className="text-[11px] text-muted-foreground leading-relaxed">{item.sample_good_answer}</p>
                         </div>
                       )}
 
                       {item.follow_up_probes && item.follow_up_probes.length > 0 && (
                         <div className="space-y-1">
-                          <span className="font-bold text-muted-foreground text-[11px]">Câu hỏi phụ đào sâu (Follow-up Probes):</span>
+                          <span className="font-bold text-muted-foreground text-[11px]">Câu hỏi đào sâu (Follow-up):</span>
                           <ul className="list-disc list-inside space-y-0.5 text-[11px] text-muted-foreground">
                             {item.follow_up_probes.map((probe, pIdx) => (
                               <li key={pIdx}>{probe}</li>

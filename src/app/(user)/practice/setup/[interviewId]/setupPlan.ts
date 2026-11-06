@@ -1,8 +1,9 @@
 import type { QuestionSourceMode, StageConfigIn } from "@/types/interview";
 
 export const PRACTICE_STAGE_ORDER = ["warmup", "technical", "closing"] as const;
-export const MAX_STAGE_TURNS = 3;
+export const MAX_STAGE_TURNS = 6;
 export const MAX_SESSION_TURNS = 5;
+export const MAX_SESSION_TURNS_JD = 15;
 
 export type PracticeStageKey = (typeof PRACTICE_STAGE_ORDER)[number];
 
@@ -19,6 +20,12 @@ export const DEFAULT_STAGE_SOURCE_MODES: StageSourceModes = {
 export const DEFAULT_STAGE_TURN_BUDGETS: StageTurnBudgets = {
   warmup: 1,
   technical: 2,
+  closing: 1,
+};
+
+export const DEFAULT_STAGE_TURN_BUDGETS_JD: StageTurnBudgets = {
+  warmup: 2,
+  technical: 6,
   closing: 1,
 };
 
@@ -52,7 +59,10 @@ export function buildStageConfigs(
   );
 }
 
-export function getPlanValidationError(stageConfigs: StageConfigIn[]): string | null {
+export function getPlanValidationError(
+  stageConfigs: StageConfigIn[],
+  isJdInterview = false
+): string | null {
   if (stageConfigs.length === 0) {
     return "Hãy chọn ít nhất một chặng phỏng vấn.";
   }
@@ -60,6 +70,7 @@ export function getPlanValidationError(stageConfigs: StageConfigIn[]): string | 
   const selectedQuestionOwners = new Map<number, string>();
   const configuredStages = new Set<string>();
   let totalTurns = 0;
+  const maxAllowedStageTurns = isJdInterview ? 10 : MAX_STAGE_TURNS;
 
   for (const stageConfig of stageConfigs) {
     if (!PRACTICE_STAGE_ORDER.includes(stageConfig.stage_key as PracticeStageKey)) {
@@ -73,7 +84,7 @@ export function getPlanValidationError(stageConfigs: StageConfigIn[]): string | 
     if (
       stageConfig.min_turns < 1 ||
       stageConfig.max_turns < stageConfig.min_turns ||
-      stageConfig.max_turns > MAX_STAGE_TURNS
+      stageConfig.max_turns > maxAllowedStageTurns
     ) {
       return `Số lượt hỏi của chặng ${stageConfig.stage_key} chưa hợp lệ.`;
     }
@@ -94,16 +105,17 @@ export function getPlanValidationError(stageConfigs: StageConfigIn[]): string | 
       if (!Number.isInteger(questionId) || questionId < 1) {
         return "Mã câu hỏi trong kế hoạch chưa hợp lệ.";
       }
-      const owner = selectedQuestionOwners.get(questionId);
+      const owner = isJdInterview ? undefined : selectedQuestionOwners.get(questionId);
       if (owner && owner !== stageConfig.stage_key) {
         return "Một câu hỏi chỉ được gán cho một chặng trong cùng kế hoạch.";
       }
-      selectedQuestionOwners.set(questionId, stageConfig.stage_key);
+      if (!isJdInterview) selectedQuestionOwners.set(questionId, stageConfig.stage_key);
     }
   }
 
-  if (totalTurns > MAX_SESSION_TURNS) {
-    return `Tổng lượt hỏi tối đa cho một phiên là ${MAX_SESSION_TURNS}.`;
+  const maxSessionLimit = isJdInterview ? MAX_SESSION_TURNS_JD : MAX_SESSION_TURNS;
+  if (totalTurns > maxSessionLimit) {
+    return `Tổng lượt hỏi tối đa cho một phiên là ${maxSessionLimit}.`;
   }
 
   return null;

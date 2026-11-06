@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Briefcase, Coffee, Handshake } from "lucide-react";
 import { PRE_MADE_INTERVIEWS, type PreMadeInterview } from "@/data/mockInterviews";
+import type { QuestionOut, QuestionType } from "@/types/catalog";
 import { ApiError } from "@/services/apiClient";
 import { interviewApi } from "@/services/interviewApi";
 import { jdInterviewApi } from "@/services/jdInterviewApi";
@@ -26,6 +27,7 @@ import {
   DEFAULT_STAGE_QUESTION_SELECTIONS,
   DEFAULT_STAGE_SOURCE_MODES,
   DEFAULT_STAGE_TURN_BUDGETS,
+  DEFAULT_STAGE_TURN_BUDGETS_JD,
   getPlanQuestionIds,
   getPlanValidationError,
   getTotalTurnBudget,
@@ -102,6 +104,8 @@ export function PracticeSetupClient({ interviewId }: PracticeSetupClientProps) {
   );
 
   const [jdInterview, setJdInterview] = useState<PreMadeInterview | null>(null);
+  const [jdRawResult, setJdRawResult] = useState<any>(null);
+  const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
   const [isLoadingJd, setIsLoadingJd] = useState<boolean>(!preMadeInterview);
   const [jdError, setJdError] = useState<string | null>(null);
   const [prevInterviewId, setPrevInterviewId] = useState(interviewId);
@@ -124,6 +128,7 @@ export function PracticeSetupClient({ interviewId }: PracticeSetupClientProps) {
         if (!mounted) return;
         if (data.status === "COMPLETED" && data.result) {
           const res = data.result;
+          setJdRawResult(res);
           const seniorityClean = (
             ["intern", "fresher", "junior", "mid", "senior", "lead"].includes(
               res.seniority?.toLowerCase()
@@ -167,12 +172,18 @@ export function PracticeSetupClient({ interviewId }: PracticeSetupClientProps) {
                 : ["Kỹ năng chuyên môn", "Hành vi STAR", "Xử lý tình huống thực tế"],
             category: "software",
             sampleQuestions: (res.questions || []).map((q: any, idx: number) => ({
-              question_id: 10000 + idx,
+              question_id: q.order_index ?? idx + 1,
               question_text: q.question_text || "",
               star_hint: q.rationale || "Áp dụng phương pháp STAR để trả lời chi tiết.",
             })),
           };
           setJdInterview(adapted);
+          if (res.selected_variant_id) {
+            setSelectedVariantId(res.selected_variant_id);
+          } else if (res.variants && res.variants.length > 0) {
+            setSelectedVariantId(res.variants[0].variant_id);
+          }
+          setStageTurns(DEFAULT_STAGE_TURN_BUDGETS_JD);
         } else if (data.status === "FAILED") {
           setJdError(data.error || "Quá trình phân tích JD bị thất bại.");
         } else {
@@ -217,9 +228,30 @@ export function PracticeSetupClient({ interviewId }: PracticeSetupClientProps) {
     () => buildStageConfigs(selectedStages, stageSourceModes, stageTurns, stageSelectedQuestions),
     [selectedStages, stageSelectedQuestions, stageSourceModes, stageTurns]
   );
+  const isJdInterview = interviewId.startsWith("jd_") || !preMadeInterview;
+
+  const customStageQuestions: QuestionOut[] = useMemo(() => {
+    if (!isJdInterview || !jdRawResult || !selectingStageKey) return [];
+    const activeVar =
+      jdRawResult.variants?.find((v: any) => v.variant_id === selectedVariantId) ||
+      jdRawResult.variants?.[0];
+    const pool =
+      activeVar?.stage_pools?.[selectingStageKey] ||
+      jdRawResult.questions?.filter((q: any) => (q.stage_key || q.stage) === selectingStageKey) ||
+      [];
+    return pool.map((q: any, idx: number) => ({
+      question_id: Number(q.order_index ?? idx + 1),
+      question_text: q.question_text || q.question || "",
+      question_type: (q.subtype === "scenario" ? "situational" : q.subtype === "behavioral" ? "behavioral" : "technical") as QuestionType,
+      difficulty: q.difficulty || 3,
+      status: "approved" as const,
+      is_active: true,
+      language: "vi" as const,
+    }));
+  }, [isJdInterview, jdRawResult, selectingStageKey, selectedVariantId]);
   const planValidationError = useMemo(
-    () => getPlanValidationError(stageConfigs),
-    [stageConfigs]
+    () => getPlanValidationError(stageConfigs, isJdInterview),
+    [stageConfigs, isJdInterview]
   );
 
   const toggleStage = (stageId: PracticeStageKey) => {
@@ -257,7 +289,8 @@ export function PracticeSetupClient({ interviewId }: PracticeSetupClientProps) {
           mode,
           bargeInEnabled,
           selectedStages,
-          stageConfigs
+          stageConfigs,
+          selectedVariantId || undefined
         );
         sessionId = jdSession.session_id;
       } else {
@@ -415,6 +448,7 @@ export function PracticeSetupClient({ interviewId }: PracticeSetupClientProps) {
           stageKey={selectingStageKey}
           language={questionBankLanguage}
           selectedQuestionIds={stageSelectedQuestions[selectingStageKey] ?? []}
+          customQuestions={isJdInterview ? customStageQuestions : undefined}
           onSelectedQuestionIdsChange={(questionIds) =>
             setStageSelectedQuestions((current) => ({
               ...current,
