@@ -274,6 +274,7 @@ export function JDInterviewWorkspace() {
 
   const isLegacyJob = Boolean(scriptResult && ((scriptResult.schema_version ?? 1) < 2 || !scriptResult.variants?.length));
   const hasValidatedVariant = Boolean(scriptResult?.variants?.some((variant) => variant.status === "validated"));
+  const isGenerating = Boolean(jobState && !["COMPLETED", "needs_review", "FAILED"].includes(jobState.status));
   const stageCounts = (scriptResult?.questions || []).reduce((counts, question) => {
     const stage = question.stage_key || (question.section_type === "introduction" ? "warmup" : question.section_type === "closing" ? "closing" : "technical");
     counts[stage] += 1;
@@ -663,6 +664,11 @@ export function JDInterviewWorkspace() {
       {/* Blueprint & Script Review Section */}
       {scriptResult && (
         <div className={`portal-panel ${styles.card}`}>
+          {isGenerating && (
+            <div className="mb-5 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950" role="status" aria-live="polite">
+              Đang sinh từng lô từ JD. Đã có {stageCounts.warmup}/5 câu mở đầu, {stageCounts.technical}/15 câu chuyên môn và {stageCounts.closing}/5 câu kết thúc. Câu hỏi hiển thị là bản nháp; chỉ dùng để luyện tập sau khi kiểm định xong.
+            </div>
+          )}
           <div className={styles.resultHeader}>
             <div>
               <div className="flex items-center gap-2 flex-wrap mb-1">
@@ -697,11 +703,11 @@ export function JDInterviewWorkspace() {
             </div>
 
             <div className={styles.resultActions}>
-              {jobState?.can_edit && <Button type="button" variant="home-outline" onClick={() => setIsEditingContext(true)}>Chỉnh chuyên môn & bối cảnh</Button>}
+              {jobState?.can_edit && !isGenerating && <Button type="button" variant="home-outline" onClick={() => setIsEditingContext(true)}>Chỉnh chuyên môn & bối cảnh</Button>}
               <Button
                 type="button"
                 variant="home-primary"
-                disabled={!hasValidatedVariant}
+                disabled={isGenerating || !hasValidatedVariant}
                 onClick={() => router.push(`/practice/setup/${jobId}`)}
               >
                 <SlidersHorizontal className="size-4" />
@@ -711,7 +717,7 @@ export function JDInterviewWorkspace() {
               <Button
                 type="button"
                 variant="home-outline"
-                disabled={isStartingSession || !hasValidatedVariant}
+                disabled={isStartingSession || isGenerating || !hasValidatedVariant}
                 onClick={handleLaunchInterview}
               >
                 {isStartingSession ? (
