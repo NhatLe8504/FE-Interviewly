@@ -178,7 +178,11 @@ export function JDInterviewWorkspace() {
       setJobState(res);
     } catch (err: any) {
       const errStr = String(err?.message || err);
-      if (err?.status === 401 || errStr.includes("401") || errStr.includes("Unauthorized")) {
+      const existingJob = err?.status === 409 ? errStr.match(/job_id=(jd_[a-z0-9]+)/)?.[1] : null;
+      if (existingJob) {
+        setJobId(existingJob);
+        router.replace(`/practice/new?job_id=${existingJob}`);
+      } else if (err?.status === 401 || errStr.includes("401") || errStr.includes("Unauthorized")) {
         setErrorMessage("Vui lòng đăng nhập để bắt đầu phân tích và tạo câu hỏi phỏng vấn từ JD.");
       } else {
         setErrorMessage(err?.message || "Không thể gửi yêu cầu tạo phỏng vấn. Vui lòng kiểm tra lại.");
