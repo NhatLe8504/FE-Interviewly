@@ -691,7 +691,7 @@ export function JDInterviewWorkspace() {
 
           {isLegacyJob && (
             <div className={styles.legacyNotice} role="status">
-              Bộ đề này được tạo trước khi có kho câu hỏi 4 mở đầu / 15 chuyên môn / 4 kết thúc. Tỉ lệ 1:4:1 chỉ là phân bổ thời gian. Chọn “Chỉnh chuyên môn & bối cảnh”, kiểm tra JD rồi lưu để tạo lại bộ đề.
+              Bộ đề này được tạo trước khi có kho câu hỏi 5 mở đầu / 15 chuyên môn / 5 kết thúc. Tỉ lệ 1:4:1 chỉ là phân bổ thời gian. Chọn “Chỉnh chuyên môn & bối cảnh”, kiểm tra JD rồi lưu để tạo lại bộ đề.
             </div>
           )}
           {/* Variants Selector */}
