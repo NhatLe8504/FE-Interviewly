@@ -249,7 +249,8 @@ export const jdInterviewApi = {
     selectedStages?: string[],
     stageConfigs?: any[],
     variantId?: string,
-    plannedQuestionIds?: string[]
+    plannedQuestionIds?: string[],
+    durationMinutes?: number
   ): Promise<JDStartSessionResponse> => {
     return request<JDStartSessionResponse>(`/api/v1/interviews/from-jd/jobs/${jobId}/start-session`, {
       method: "POST",
@@ -260,6 +261,7 @@ export const jdInterviewApi = {
         stage_configs: stageConfigs,
         variant_id: variantId,
         planned_question_ids: plannedQuestionIds,
+        duration_minutes: durationMinutes,
       }),
     });
   },

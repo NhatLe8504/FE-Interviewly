@@ -27,7 +27,7 @@ import {
   DEFAULT_STAGE_QUESTION_SELECTIONS,
   DEFAULT_STAGE_SOURCE_MODES,
   DEFAULT_STAGE_TURN_BUDGETS,
-  DEFAULT_STAGE_TURN_BUDGETS_JD,
+  getJdStageTurnBudgets,
   getPlanQuestionIds,
   getPlanValidationError,
   getTotalTurnBudget,
@@ -178,12 +178,12 @@ export function PracticeSetupClient({ interviewId }: PracticeSetupClientProps) {
             })),
           };
           setJdInterview(adapted);
+          setTotalDurationMinutes(res.estimated_minutes || 45);
           if (res.selected_variant_id) {
             setSelectedVariantId(res.selected_variant_id);
           } else if (res.variants && res.variants.length > 0) {
             setSelectedVariantId(res.variants[0].variant_id);
           }
-          setStageTurns(DEFAULT_STAGE_TURN_BUDGETS_JD);
         } else if (data.status === "FAILED") {
           setJdError(data.error || "Quá trình phân tích JD bị thất bại.");
         } else {
@@ -218,18 +218,20 @@ export function PracticeSetupClient({ interviewId }: PracticeSetupClientProps) {
   const [totalDurationMinutes, setTotalDurationMinutes] = useState<number>(interview?.durationMinutes || 45);
   const [mockMode, setMockMode] = useState<"strict" | "guided">("guided");
   const [stageSourceModes, setStageSourceModes] = useState(DEFAULT_STAGE_SOURCE_MODES);
-  const [stageTurns, setStageTurns] = useState(DEFAULT_STAGE_TURN_BUDGETS);
   const [stageSelectedQuestions, setStageSelectedQuestions] = useState(DEFAULT_STAGE_QUESTION_SELECTIONS);
   const [selectingStageKey, setSelectingStageKey] = useState<PracticeStageKey | null>(null);
   const [isLaunching, setIsLaunching] = useState(false);
   const [setupError, setSetupError] = useState<string | null>(null);
 
+  const isJdInterview = interviewId.startsWith("jd_") || !preMadeInterview;
+  const stageTurns = useMemo(
+    () => isJdInterview ? getJdStageTurnBudgets(totalDurationMinutes, selectedStages) : DEFAULT_STAGE_TURN_BUDGETS,
+    [isJdInterview, selectedStages, totalDurationMinutes]
+  );
   const stageConfigs = useMemo(
     () => buildStageConfigs(selectedStages, stageSourceModes, stageTurns, stageSelectedQuestions),
     [selectedStages, stageSelectedQuestions, stageSourceModes, stageTurns]
   );
-  const isJdInterview = interviewId.startsWith("jd_") || !preMadeInterview;
-
   const customStageQuestions: QuestionOut[] = useMemo(() => {
     if (!isJdInterview || !jdRawResult || !selectingStageKey) return [];
     const activeVar =
@@ -290,7 +292,9 @@ export function PracticeSetupClient({ interviewId }: PracticeSetupClientProps) {
           bargeInEnabled,
           selectedStages,
           stageConfigs,
-          selectedVariantId || undefined
+          selectedVariantId || undefined,
+          undefined,
+          totalDurationMinutes
         );
         sessionId = jdSession.session_id;
       } else {
@@ -449,6 +453,7 @@ export function PracticeSetupClient({ interviewId }: PracticeSetupClientProps) {
           language={questionBankLanguage}
           selectedQuestionIds={stageSelectedQuestions[selectingStageKey] ?? []}
           customQuestions={isJdInterview ? customStageQuestions : undefined}
+          maxSelectable={isJdInterview ? Math.max(0, stageTurns[selectingStageKey] - (stageSourceModes[selectingStageKey] === "mixed" ? 1 : 0)) : undefined}
           onSelectedQuestionIdsChange={(questionIds) =>
             setStageSelectedQuestions((current) => ({
               ...current,

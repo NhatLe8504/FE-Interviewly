@@ -244,6 +244,8 @@ export function JDInterviewWorkspace() {
               mode: "voice",
               bargeInEnabled: true,
               selected_stages: ["warmup", "technical", "closing"],
+              totalDurationMinutes: sess.estimated_minutes,
+              totalQuestions: sess.total_questions,
             })
           );
         } catch {

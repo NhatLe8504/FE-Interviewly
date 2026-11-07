@@ -14,6 +14,7 @@ interface QuestionBankDrawerProps {
   onSelectedQuestionIdsChange: (questionIds: number[]) => void;
   onClose: () => void;
   customQuestions?: QuestionOut[];
+  maxSelectable?: number;
 }
 
 const PAGE_SIZE = 30;
@@ -38,6 +39,7 @@ export function QuestionBankDrawer({
   onSelectedQuestionIdsChange,
   onClose,
   customQuestions,
+  maxSelectable,
 }: QuestionBankDrawerProps) {
   const [questions, setQuestions] = useState<QuestionOut[]>([]);
   const [total, setTotal] = useState(0);
@@ -140,7 +142,7 @@ export function QuestionBankDrawer({
     setDraftQuestionIds((current) =>
       current.includes(questionId)
         ? current.filter((id) => id !== questionId)
-        : [...current, questionId]
+        : maxSelectable !== undefined && current.length >= maxSelectable ? current : [...current, questionId]
     );
   };
 
@@ -167,7 +169,7 @@ export function QuestionBankDrawer({
             </h2>
             <p>
               {customQuestions !== undefined
-                ? "Danh sách câu hỏi được thiết kế riêng từ bản mô tả công việc (JD) cho chặng này."
+                ? `Chọn tối đa ${maxSelectable ?? customQuestions.length} câu từ JD. ${maxSelectable !== undefined && maxSelectable < customQuestions.length ? "Trong chế độ Kết hợp, phần còn thiếu sẽ được bốc ngẫu nhiên từ kho JD này." : ""}`
                 : "Chỉ các câu hỏi đang hoạt động, đã được duyệt mới có thể dùng trong phiên."}
             </p>
           </div>
@@ -231,6 +233,7 @@ export function QuestionBankDrawer({
                   <input
                     type="checkbox"
                     checked={isSelected}
+                    disabled={!isSelected && maxSelectable !== undefined && draftQuestionIds.length >= maxSelectable}
                     onChange={() => toggleQuestion(question.question_id)}
                   />
                   <span>

@@ -3,7 +3,9 @@ import type { QuestionSourceMode, StageConfigIn } from "@/types/interview";
 export const PRACTICE_STAGE_ORDER = ["warmup", "technical", "closing"] as const;
 export const MAX_STAGE_TURNS = 6;
 export const MAX_SESSION_TURNS = 5;
-export const MAX_SESSION_TURNS_JD = 15;
+export const MAX_SESSION_TURNS_JD = 25;
+export const JD_STAGE_POOL_SIZES: StageTurnBudgets = { warmup: 5, technical: 15, closing: 5 };
+const STAGE_TIME_WEIGHTS: StageTurnBudgets = { warmup: 1, technical: 4, closing: 1 };
 
 export type PracticeStageKey = (typeof PRACTICE_STAGE_ORDER)[number];
 
@@ -23,11 +25,13 @@ export const DEFAULT_STAGE_TURN_BUDGETS: StageTurnBudgets = {
   closing: 1,
 };
 
-export const DEFAULT_STAGE_TURN_BUDGETS_JD: StageTurnBudgets = {
-  warmup: 2,
-  technical: 6,
-  closing: 1,
-};
+export function getJdStageTurnBudgets(durationMinutes: number, selectedStages: readonly PracticeStageKey[]): StageTurnBudgets {
+  const totalWeight = selectedStages.reduce((sum, stage) => sum + STAGE_TIME_WEIGHTS[stage], 0);
+  return Object.fromEntries(PRACTICE_STAGE_ORDER.map((stage) => {
+    const minutes = totalWeight ? durationMinutes * STAGE_TIME_WEIGHTS[stage] / totalWeight : 0;
+    return [stage, selectedStages.includes(stage) ? Math.min(JD_STAGE_POOL_SIZES[stage], Math.max(1, Math.round(minutes * 0.3))) : 0];
+  })) as StageTurnBudgets;
+}
 
 export const DEFAULT_STAGE_QUESTION_SELECTIONS: StageQuestionSelections = {
   warmup: [],
@@ -70,7 +74,7 @@ export function getPlanValidationError(
   const selectedQuestionOwners = new Map<number, string>();
   const configuredStages = new Set<string>();
   let totalTurns = 0;
-  const maxAllowedStageTurns = isJdInterview ? 10 : MAX_STAGE_TURNS;
+  const maxAllowedStageTurns = isJdInterview ? JD_STAGE_POOL_SIZES : null;
 
   for (const stageConfig of stageConfigs) {
     if (!PRACTICE_STAGE_ORDER.includes(stageConfig.stage_key as PracticeStageKey)) {
@@ -84,7 +88,7 @@ export function getPlanValidationError(
     if (
       stageConfig.min_turns < 1 ||
       stageConfig.max_turns < stageConfig.min_turns ||
-      stageConfig.max_turns > maxAllowedStageTurns
+      stageConfig.max_turns > (maxAllowedStageTurns?.[stageConfig.stage_key as PracticeStageKey] ?? MAX_STAGE_TURNS)
     ) {
       return `Số lượt hỏi của chặng ${stageConfig.stage_key} chưa hợp lệ.`;
     }
@@ -96,6 +100,15 @@ export function getPlanValidationError(
       questionIds.length < stageConfig.max_turns
     ) {
       return `Chặng ${stageConfig.stage_key} cần chọn tối thiểu ${stageConfig.max_turns} câu hỏi thủ công.`;
+    }
+    if (isJdInterview && questionIds.length > stageConfig.max_turns) {
+      return `Chặng ${stageConfig.stage_key} đã chọn quá số câu cho thời lượng hiện tại.`;
+    }
+    if (isJdInterview && stageConfig.source_mode === "mixed" && stageConfig.max_turns < 2) {
+      return `Chặng ${stageConfig.stage_key} cần tối thiểu 2 câu để kết hợp tự chọn và ngẫu nhiên.`;
+    }
+    if (isJdInterview && stageConfig.source_mode === "mixed" && questionIds.length >= stageConfig.max_turns) {
+      return `Chặng ${stageConfig.stage_key} cần chừa ít nhất một câu để bốc ngẫu nhiên.`;
     }
     if (stageConfig.source_mode === "mixed" && questionIds.length === 0) {
       return `Chặng ${stageConfig.stage_key} ở chế độ kết hợp cần ít nhất một câu hỏi tự chọn.`;

@@ -64,9 +64,8 @@ export function StageConfigEditor({
           const selectedCount = selectedQuestionIds[stage.id].length;
           const Icon = stage.icon;
 
-          const stageDurationMins = Math.round(
-            totalDurationMinutes * (stage.id === "technical" ? 4 / 6 : 1 / 6)
-          );
+          const selectedWeight = selectedStages.reduce((total, selected) => total + (selected === "technical" ? 4 : 1), 0);
+          const stageDurationMins = Math.round(totalDurationMinutes * (stage.id === "technical" ? 4 : 1) / selectedWeight);
 
           return (
             <article
@@ -91,7 +90,7 @@ export function StageConfigEditor({
                   <strong>{stage.label}</strong>
                   <small>{stage.description}</small>
                 </span>
-                {isActive ? <em>Tối đa ~{stageDurationMins}p</em> : null}
+                {isActive ? <em>~{stageDurationMins}p · {turnBudgets[stage.id]} câu dự kiến</em> : null}
               </label>
 
               {isActive ? (
@@ -107,6 +106,7 @@ export function StageConfigEditor({
                           className="flex-1"
                           type="button"
                           aria-pressed={sourceMode === option.id}
+                          disabled={option.id === "mixed" && turnBudgets[stage.id] < 2}
                           onClick={() =>
                             onSourceModesChange({
                               ...sourceModes,
