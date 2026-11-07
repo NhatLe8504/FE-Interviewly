@@ -270,6 +270,7 @@ export function JDInterviewWorkspace() {
   };
 
   const scriptResult: InterviewScriptResult | null = jobState?.result || null;
+  const showInput = !jobId && !isSubmitting;
 
   const isLegacyJob = Boolean(scriptResult && ((scriptResult.schema_version ?? 1) < 2 || !scriptResult.variants?.length));
   const hasValidatedVariant = Boolean(scriptResult?.variants?.some((variant) => variant.status === "validated"));
@@ -289,6 +290,8 @@ export function JDInterviewWorkspace() {
   return (
     <div className={styles.workspace}>
       {/* Configuration & Input Card */}
+      {showInput && (
+        <>
       <div className={styles.introHeader}>
         <div>
           <p className={styles.eyebrow}>MỘT BUỔI LUYỆN, ĐÚNG TRỌNG TÂM</p>
@@ -485,6 +488,36 @@ export function JDInterviewWorkspace() {
           </Button>
         </div>
       </div>
+
+        </>
+      )}
+
+      {!showInput && (jobState?.status === "COMPLETED" || jobState?.status === "FAILED") && (
+        <Button type="button" variant="home-outline" onClick={() => {
+          setJobId(null);
+          setJobState(null);
+          setSelectedVariantId(null);
+          setIsEditingContext(false);
+          setErrorMessage(null);
+          setJdText("");
+          setJdUrl("");
+          setSelectedFile(null);
+          router.replace("/practice/new");
+        }}>
+          <RotateCcw size={16} /> Tạo bộ câu hỏi từ JD khác
+        </Button>
+      )}
+      {!showInput && !jobState && (
+        <div className={`portal-panel ${styles.card}`} role="status">
+          <Loader2 className="size-5 animate-spin" /> Đang tải tiến trình phân tích JD...
+        </div>
+      )}
+      {!showInput && errorMessage && (
+        <div className={styles.errorAlert} role="alert">
+          <AlertTriangle size={18} aria-hidden="true" />
+          <span>{errorMessage}</span>
+        </div>
+      )}
 
       {/* Needs Review Interactive Panel */}
       {(jobState?.status === "needs_review" || isEditingContext) && (
