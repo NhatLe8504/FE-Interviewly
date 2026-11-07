@@ -33,9 +33,9 @@ const getStoredUser = (): UserOut | null => {
 };
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<UserOut | null>(getStoredUser);
-  const [token, setToken] = useState<string | null>(getStoredToken);
-  const [isLoading, setIsLoading] = useState<boolean>(() => !getStoredUser() && !getStoredToken() ? false : true);
+  const [user, setUser] = useState<UserOut | null>(null);
+  const [token, setToken] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
 
   const refreshUser = useCallback(async (): Promise<UserOut | null> => {
     const storedToken = getStoredToken();
@@ -90,7 +90,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let isSubscribed = true;
     const storedToken = getStoredToken();
-    if (!storedToken) return;
+    if (!storedToken) {
+      setIsLoading(false);
+      return;
+    }
+    setToken(storedToken);
+    setUser(getStoredUser());
     authApi.getMe()
       .then(async (profile) => {
         if (!isSubscribed) return;

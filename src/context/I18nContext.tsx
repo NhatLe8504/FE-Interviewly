@@ -23,17 +23,16 @@ interface I18nContextType {
 const I18nContext = createContext<I18nContextType | undefined>(undefined);
 
 export function I18nProvider({ children }: { children: React.ReactNode }) {
-  // Initialize from localStorage safely (lazy state initialization)
-  const [locale, setLocaleState] = useState<Locale>(() => {
-    if (typeof window === "undefined") return defaultLocale;
+  const [locale, setLocaleState] = useState<Locale>(defaultLocale);
+
+  useEffect(() => {
     try {
       const stored = localStorage.getItem(STORAGE_KEY);
-      if (stored === "vi" || stored === "en") return stored;
+      if (stored === "vi" || stored === "en") setLocaleState(stored);
     } catch {
-      // Fallback
+      // Keep the default locale.
     }
-    return defaultLocale;
-  });
+  }, []);
 
   // Sync document attribute on change
   useEffect(() => {

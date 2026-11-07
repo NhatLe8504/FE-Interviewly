@@ -68,12 +68,11 @@ export default function Header() {
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   // Theme state
-  const [theme, setTheme] = useState<"light" | "dark">(() => {
-    if (typeof window !== "undefined") {
-      return (localStorage.getItem("interviewly_theme") as "light" | "dark") || "light";
-    }
-    return "light";
-  });
+  const [theme, setTheme] = useState<"light" | "dark">("light");
+
+  useEffect(() => {
+    setTheme(localStorage.getItem("interviewly_theme") === "dark" ? "dark" : "light");
+  }, []);
 
   useEffect(() => {
     if (theme === "dark") {

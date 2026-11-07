@@ -26,17 +26,7 @@ export function useUserSubscription() {
   });
 
   // Local storage backup flag (for local testing, demo checkout or simulation)
-  const [localSub, setLocalSub] = useState<boolean>(() => {
-    if (typeof window === "undefined") return false;
-    try {
-      return (
-        localStorage.getItem("interviewly_subscription_active") === "true" ||
-        localStorage.getItem("interviewly_is_pro") === "true"
-      );
-    } catch {
-      return false;
-    }
-  });
+  const [localSub, setLocalSub] = useState(false);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -51,6 +41,7 @@ export function useUserSubscription() {
       }
     };
 
+    updateLocal();
     window.addEventListener("storage", updateLocal);
     window.addEventListener("interviewly_subscription_change", updateLocal);
     return () => {
