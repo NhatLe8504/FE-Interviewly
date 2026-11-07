@@ -146,6 +146,7 @@ export function JDInterviewWorkspace() {
     setErrorMessage(null);
     setIsSubmitting(true);
     setJobState(null);
+    setSelectedVariantId(null);
     setJobId(null);
 
     try {
@@ -209,13 +210,14 @@ export function JDInterviewWorkspace() {
 
   const handleSelectVariant = async (variantId: string) => {
     if (!jobId) return;
+    setErrorMessage(null);
     try {
       await jdInterviewApi.selectVariant(jobId, variantId);
       setSelectedVariantId(variantId);
       const refreshed = await jdInterviewApi.getJobStatus(jobId);
       setJobState(refreshed);
     } catch (err: any) {
-      console.error("Failed to select variant:", err);
+      setErrorMessage(err?.message || "Không thể chọn bộ đề này. Hãy thử lại.");
     }
   };
 
@@ -229,7 +231,7 @@ export function JDInterviewWorkspace() {
         true,
         ["warmup", "technical", "closing"],
         undefined,
-        selectedVariantId || undefined
+        scriptResult?.selected_variant_id || selectedVariantId || undefined
       );
       if (sess && sess.session_id) {
         try {
@@ -266,6 +268,14 @@ export function JDInterviewWorkspace() {
   };
 
   const scriptResult: InterviewScriptResult | null = jobState?.result || null;
+
+  const isLegacyJob = Boolean(scriptResult && ((scriptResult.schema_version ?? 1) < 2 || !scriptResult.variants?.length));
+  const hasValidatedVariant = Boolean(scriptResult?.variants?.some((variant) => variant.status === "validated"));
+  const stageCounts = (scriptResult?.questions || []).reduce((counts, question) => {
+    const stage = question.stage_key || (question.section_type === "introduction" ? "warmup" : question.section_type === "closing" ? "closing" : "technical");
+    counts[stage] += 1;
+    return counts;
+  }, { warmup: 0, technical: 0, closing: 0 });
 
   // Filter questions based on stage tab
   const displayedQuestions = (scriptResult?.questions || []).filter((q) => {
@@ -633,16 +643,16 @@ export function JDInterviewWorkspace() {
                     Bối cảnh: {scriptResult.industry}
                   </span>
                 )}
-                {scriptResult.schema_version === 1 && (
+                {isLegacyJob && (
                   <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20">
-                    Bản cũ (Legacy)
+                    Bộ đề cũ · cần tạo lại
                   </span>
                 )}
               </div>
               <div className={styles.resultMeta}>
                 <span className="flex items-center gap-1">
                   <HelpCircle className="size-3.5" />
-                  {scriptResult.total_questions} câu trong kho JD (mỗi phiên chọn một phần)
+                  {scriptResult.total_questions} câu {isLegacyJob ? "trong bộ đề cũ" : "trong kho JD (mỗi phiên chọn một phần)"}
                 </span>
                 <span className="flex items-center gap-1">
                   <Clock className="size-3.5" />
@@ -656,6 +666,7 @@ export function JDInterviewWorkspace() {
               <Button
                 type="button"
                 variant="home-primary"
+                disabled={!hasValidatedVariant}
                 onClick={() => router.push(`/practice/setup/${jobId}`)}
               >
                 <SlidersHorizontal className="size-4" />
@@ -665,7 +676,7 @@ export function JDInterviewWorkspace() {
               <Button
                 type="button"
                 variant="home-outline"
-                disabled={isStartingSession}
+                disabled={isStartingSession || !hasValidatedVariant}
                 onClick={handleLaunchInterview}
               >
                 {isStartingSession ? (
@@ -678,6 +689,11 @@ export function JDInterviewWorkspace() {
             </div>
           </div>
 
+          {isLegacyJob && (
+            <div className={styles.legacyNotice} role="status">
+              Bộ đề này được tạo trước khi có kho câu hỏi 4 mở đầu / 15 chuyên môn / 4 kết thúc. Tỉ lệ 1:4:1 chỉ là phân bổ thời gian. Chọn “Chỉnh chuyên môn & bối cảnh”, kiểm tra JD rồi lưu để tạo lại bộ đề.
+            </div>
+          )}
           {/* Variants Selector */}
           {scriptResult.variants && scriptResult.variants.length > 1 && (
             <div className="p-3 rounded-xl bg-muted/40 border space-y-2 mb-4">
@@ -686,13 +702,14 @@ export function JDInterviewWorkspace() {
               </span>
               <div className="flex gap-2 flex-wrap">
                 {scriptResult.variants.map((v, vIdx) => {
-                  const isSelected = (selectedVariantId || scriptResult.selected_variant_id) === v.variant_id;
+                  const isSelected = (scriptResult.selected_variant_id || selectedVariantId) === v.variant_id;
                   return (
                     <button
                       key={v.variant_id}
                       type="button"
                       onClick={() => handleSelectVariant(v.variant_id)}
                       disabled={v.status !== "validated"}
+                      aria-pressed={isSelected}
                       className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
                         isSelected
                           ? "bg-primary text-primary-foreground border-primary shadow-sm"
@@ -708,23 +725,20 @@ export function JDInterviewWorkspace() {
           )}
 
           {/* Stage Tabs Filter */}
-          <div className="flex items-center gap-2 border-b border-border pb-3 mb-4">
+          <div className={styles.stageTabs} role="group" aria-label="Lọc câu hỏi theo chặng">
             <span className="text-xs font-bold text-muted-foreground mr-1">Chặng:</span>
             {[
-              { id: "all", label: "Tất cả" },
-              { id: "warmup", label: "1. Khởi động" },
-              { id: "technical", label: "2. Chuyên môn" },
-              { id: "closing", label: "3. Kết thúc" },
+              { id: "all", label: `Tất cả (${scriptResult.questions.length})` },
+              { id: "warmup", label: `1. Khởi động (${stageCounts.warmup})` },
+              { id: "technical", label: `2. Chuyên môn (${stageCounts.technical})` },
+              { id: "closing", label: `3. Kết thúc (${stageCounts.closing})` },
             ].map((st) => (
               <button
                 key={st.id}
                 type="button"
-                onClick={() => setActiveStageFilter(st.id as any)}
-                className={`px-3 py-1 rounded-full text-xs font-medium transition-colors ${
-                  activeStageFilter === st.id
-                    ? "bg-primary text-primary-foreground font-bold"
-                    : "bg-muted text-muted-foreground hover:bg-muted/80"
-                }`}
+                onClick={() => setActiveStageFilter(st.id as typeof activeStageFilter)}
+                aria-pressed={activeStageFilter === st.id}
+                className={styles.stageTab}
               >
                 {st.label}
               </button>
