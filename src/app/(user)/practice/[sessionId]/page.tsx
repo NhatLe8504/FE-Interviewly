@@ -556,8 +556,19 @@ export default function InterviewRoomPage({
       return;
     }
     if (isSttEngine(newEngineId)) {
+      if (["requesting", "recording"].includes(voiceDraft.state) || voiceDraft.error) {
+        voiceDraft.cancelRecording();
+      }
       clearVietNote();
       setPreferredStt(newEngineId);
+      const label = newEngineId === VIETNOTE
+        ? (locale === "vi" ? "VietNote — Nhận diện trên thiết bị" : "VietNote — On-device recognition")
+        : (item?.name || "Web Speech API (Trình duyệt)");
+      toast({
+        title: "Đã đổi bộ nhận diện giọng nói",
+        description: label,
+        variant: "success",
+      });
     }
   };
 
@@ -1602,7 +1613,7 @@ function changeInterviewLanguage(code: string) {
                   <SimpleUserSelect
                     id="settings-voice-select-vieneu"
                     value={selectedVoice}
-                    disabled={!canSendText}
+                    disabled={isCompleted || isAudioPlaying || voiceDraft.state === "processing"}
                     onChange={handleVoiceChange}
                     options={filteredVoices
                       .filter((voice) => voice.provider === "vieneu")
@@ -1629,7 +1640,7 @@ function changeInterviewLanguage(code: string) {
                   <SimpleUserSelect
                     id="settings-voice-select-edge"
                     value={selectedVoice}
-                    disabled={!canSendText}
+                    disabled={isCompleted || isAudioPlaying || voiceDraft.state === "processing"}
                     onChange={handleVoiceChange}
                     options={filteredVoices
                       .filter((v) => v.provider === "edge")
@@ -1662,7 +1673,7 @@ function changeInterviewLanguage(code: string) {
                   <SimpleUserSelect
                     id="settings-voice-select-voxelle"
                     value={selectedVoice}
-                    disabled={!canSendText}
+                    disabled={isCompleted || isAudioPlaying || voiceDraft.state === "processing"}
                     onChange={handleVoiceChange}
                     options={filteredVoices
                       .filter((v) => v.provider === "voxelle")
@@ -1866,7 +1877,7 @@ function changeInterviewLanguage(code: string) {
                 <SimpleUserSelect
                   id="settings-stt-select"
                   value={selectedSttEngine}
-                  disabled={!canSendText}
+                  disabled={isCompleted || voiceDraft.state === "processing"}
                   onChange={handleSttEngineChange}
                   options={[...(voiceOptions?.stt_engines || [
                     { id: "browser_speech", name: "Web Speech API (Trình duyệt)", is_locked: false },
@@ -1880,6 +1891,13 @@ function changeInterviewLanguage(code: string) {
                   }))}
                   aria-label="STT Engine"
                 />
+                <p className={styles.settingsHelper}>
+                  {selectedSttEngine === VIETNOTE
+                    ? "VietNote: Nhận diện tiếng Việt trực tiếp trên thiết bị, ổn định trên mọi trình duyệt."
+                    : selectedSttEngine === "whisper_pro"
+                    ? "Whisper Cloud AI: Độ chính xác cao với nhiều thuật ngữ chuyên ngành."
+                    : "Web Speech API: Nhận diện nhanh tích hợp sẵn trên trình duyệt Chrome/Edge."}
+                </p>
               </div>
 
               <div className={styles.settingsDivider} />
