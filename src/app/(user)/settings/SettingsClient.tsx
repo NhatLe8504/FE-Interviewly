@@ -24,6 +24,8 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { useI18n } from "@/context/I18nContext";
+import { SpeechSettingsStatus } from "@/components/user-component/practice/SpeechSettingsStatus";
+import { VietNoteChoice } from "@/components/user-component/practice/VietNoteControls";
 import { CrownAvatar } from "@/components/user-component/common";
 import { useUserSubscription } from "@/hooks/useUserSubscription";
 import { profileApi } from "@/services/profileApi";
@@ -420,6 +422,9 @@ export default function SettingsClient() {
                 </h2>
                 <p className={styles.cardHint}>{t.settings.interviewSection.hint}</p>
               </div>
+
+              <VietNoteChoice language="vi" />
+              <SpeechSettingsStatus />
 
               <div className={styles.settingRow}>
                 <div className={styles.settingRowLeft}>

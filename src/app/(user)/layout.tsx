@@ -8,6 +8,7 @@ import { CvGenerationNotifications } from "@/components/cv/CvGenerationNotificat
 import { UserOnboardingGuard } from "@/components/auth/UserOnboardingGuard";
 import { MascotProvider } from "@/context/MascotContext";
 import { FreeProFloatingBanner } from "@/components/user-component/common/FreeProFloatingBanner";
+import { VietNotePreload } from "@/components/user-component/practice/VietNotePreload";
 
 export default function UserLayout({
   children,
@@ -19,6 +20,7 @@ export default function UserLayout({
   return (
     <MascotProvider>
     <div className="user-root min-h-screen flex flex-col justify-between">
+      <VietNotePreload />
       <UserToaster />
       <JDCompletionNotifications />
       <CvGenerationNotifications />
