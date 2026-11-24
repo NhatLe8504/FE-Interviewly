@@ -400,12 +400,24 @@ export default function InterviewRoomPage({
 
   useEffect(() => {
     if (voiceCatalog?.language !== language) return;
+    const hasCatalog = Boolean(voiceCatalog.options);
     const voices = voiceCatalog.options?.voices.filter((voice) => !voice.is_locked) ?? [];
-    const preference = preferredTts?.engine || "browser";
-    const available = preference === "browser" || preference === "edge" || voices.some((voice) => voice.provider === preference);
+    const candidateId = preferredTts?.voice || meta.voice;
+    const inferredEngine = candidateId?.startsWith("voxelle:")
+      ? "voxelle"
+      : candidateId?.startsWith("vieneu:")
+      ? "vieneu"
+      : candidateId
+      ? "edge"
+      : "browser";
+    const preference = preferredTts?.engine || inferredEngine;
+    const available =
+      !hasCatalog ||
+      preference === "browser" ||
+      preference === "edge" ||
+      voices.some((voice) => voice.provider === preference);
     const engine = available ? preference : "edge";
     const provider = engine === "browser" ? "edge" : engine;
-    const candidateId = preferredTts?.voice || meta.voice;
     const candidate = voices.find((voice) => voice.id === candidateId && (voice.provider === provider || engine === "browser"))
       || voices.find((voice) => voice.provider === provider && voice.is_default)
       || voices.find((voice) => voice.provider === provider)
@@ -413,9 +425,10 @@ export default function InterviewRoomPage({
       || voices[0];
     setTtsEngine(engine);
     setSelectedBrowserVoice(preferredTts?.browserVoice ?? browserVoices[0]?.name ?? null);
-    if (candidate && candidate.id !== selectedVoice) {
-      setSelectedVoice(candidate.id);
-      changeVoice(candidate.id);
+    const resolvedVoice = candidate?.id || (!hasCatalog ? candidateId : undefined);
+    if (resolvedVoice && resolvedVoice !== selectedVoice) {
+      setSelectedVoice(resolvedVoice);
+      changeVoice(resolvedVoice);
     }
     setVoiceConfigReady(true);
   }, [voiceCatalog, language, preferredTts, meta.voice, browserVoices, selectedVoice, changeVoice, setTtsEngine, setSelectedBrowserVoice]);

@@ -3,6 +3,7 @@ import type { QuestionIntentContext, StageConfigIn } from "@/types/interview";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getStoredToken } from "@/services/apiClient";
+import { inferBrowserVoiceGender, inferServerVoiceGender } from "@/lib/speech/browserVoiceGender";
 import { setVoiceStatus } from "@/lib/speech/voiceStatus";
 import { clampInterviewPlaybackSpeed, DEFAULT_INTERVIEW_PLAYBACK_SPEED, takePrimedInterviewAudioContext } from "@/lib/interviewAudio";
 
@@ -488,25 +489,44 @@ export function useRealtimeVoiceInterview({
       };
 
       let voiceToUse: SpeechSynthesisVoice | undefined;
-      if (browserVoiceRef.current) {
+      const desiredGender =
+        ttsEngineRef.current === "browser"
+          ? undefined
+          : inferServerVoiceGender(optionsRef.current.voice);
+      const localeMatcher = (v: SpeechSynthesisVoice) =>
+        targetLocale.startsWith("vi")
+          ? isViMatch(v)
+          : (v.lang || "").toLowerCase().replace(/_/g, "-").startsWith(targetLocale.slice(0, 2));
+      const localeVoices = voices.filter(localeMatcher);
+
+      if (desiredGender) {
+        const storedVoice = browserVoiceRef.current
+          ? voices.find((v) => v.name === browserVoiceRef.current)
+          : undefined;
+        if (storedVoice && inferBrowserVoiceGender(storedVoice.name) === desiredGender) {
+          voiceToUse = storedVoice;
+        } else {
+          voiceToUse = localeVoices.find((v) => inferBrowserVoiceGender(v.name) === desiredGender);
+        }
+      } else if (browserVoiceRef.current) {
         voiceToUse = voices.find((v) => v.name === browserVoiceRef.current);
       }
+
       if (!voiceToUse) {
         if (targetLocale.startsWith("vi")) {
-          const viVoices = voices.filter(isViMatch);
           voiceToUse =
-            viVoices.find((v) => {
-              const n = v.name.toLowerCase();
-              return n.includes("hoài my") || n.includes("hoai my") || n.includes("hoaimy");
-            }) ||
-            viVoices.find((v) => {
+            (desiredGender === "male"
+              ? undefined
+              : localeVoices.find((v) => {
+                  const n = v.name.toLowerCase();
+                  return n.includes("hoài my") || n.includes("hoai my") || n.includes("hoaimy");
+                })) ||
+            localeVoices.find((v) => {
               const n = v.name.toLowerCase();
               return n.includes("natural") || n.includes("online") || n.includes("google") || n.includes("neural");
-            }) || viVoices[0];
+            }) || localeVoices[0];
         } else {
-          voiceToUse = voices.find((v) =>
-            (v.lang || "").toLowerCase().replace(/_/g, "-").startsWith(targetLocale.slice(0, 2))
-          );
+          voiceToUse = localeVoices[0];
         }
       }
 
@@ -1331,18 +1351,16 @@ export function useRealtimeVoiceInterview({
             }
           } else if (type === "tts_fallback") {
             if (ttsEngineRef.current !== "browser") setVoiceStatus(`tts:${ttsEngineRef.current}`, "error");
-            showTextDuringTtsFallbackRef.current = true;
-            setShowTextDuringTtsFallback(true);
-            setCurrentQuestion(fullAiTextAccumulatorRef.current || data.sentence || "");
             if (data.phase === "browser") {
+              showTextDuringTtsFallbackRef.current = true;
+              setShowTextDuringTtsFallback(true);
+              setCurrentQuestion(fullAiTextAccumulatorRef.current || data.sentence || "");
               browserFallbackRef.current = true;
-              playerRef.current?.setExpectingMoreAudio(false);
               const subGen = generation || activeGenerationRef.current || "";
               const subKey = `${subGen}:${data.sentence_index}`;
               const sentence = subtitlesRef.current.get(subKey) || data.sentence;
               if (sentence && ttsEngineRef.current !== "browser") {
                 missingAudioSentencesRef.current.push(sentence);
-                if (!playerRef.current?.isPlaying()) startMissingAudioRef.current();
               }
               subtitlesRef.current.delete(subKey);
             }
@@ -1435,7 +1453,11 @@ export function useRealtimeVoiceInterview({
                   .filter(([key]) => key.startsWith(genPrefix))
                   .sort(([first], [second]) => Number(first.slice(genPrefix.length)) - Number(second.slice(genPrefix.length)))
                   .map(([, sentence]) => sentence);
-            if (!browserFallbackRef.current) {
+            if (Array.isArray(data.missing_audio_sentences)) {
+              missingAudioSentencesRef.current = ttsEngineRef.current === "browser" || responseModeRef.current !== "voice"
+                ? []
+                : data.missing_audio_sentences.filter((sentence: unknown): sentence is string => typeof sentence === "string" && Boolean(sentence.trim()));
+            } else if (!browserFallbackRef.current) {
               missingAudioSentencesRef.current = ttsEngineRef.current === "browser" || responseModeRef.current !== "voice"
                 ? [] : missingSentences.filter((sentence: unknown): sentence is string => typeof sentence === "string" && Boolean(sentence.trim()));
             }
