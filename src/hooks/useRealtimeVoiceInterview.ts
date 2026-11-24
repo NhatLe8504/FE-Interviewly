@@ -152,8 +152,11 @@ class StreamingAudioPlayer {
   }
 
   public isPlaying(): boolean {
+    if (this.isExpectingMoreAudio || this.pendingDecodes > 0 || this.activeSources.length > 0) {
+      return true;
+    }
     if (!this.ctx) return false;
-    return this.ctx.currentTime < this.scheduledEndTime || this.activeSources.length > 0 || this.isExpectingMoreAudio || this.pendingDecodes > 0;
+    return this.ctx.currentTime < this.scheduledEndTime;
   }
 
   public setExpectingMoreAudio(expecting: boolean) {
@@ -172,7 +175,12 @@ class StreamingAudioPlayer {
         console.warn("StreamingAudioPlayer decode/schedule error:", err);
         if (version === this.playbackVersion) onError();
       } finally {
-        if (version === this.playbackVersion) this.pendingDecodes -= 1;
+        if (version === this.playbackVersion) {
+          this.pendingDecodes -= 1;
+          if (this.pendingDecodes === 0 && !this.isExpectingMoreAudio) {
+            this.startEndCheck();
+          }
+        }
       }
     });
     return this.decodeQueue;
@@ -393,6 +401,16 @@ export function useRealtimeVoiceInterview({
   const [selectedBrowserVoice, setSelectedBrowserVoiceState] = useState<string | null>(null);
   const browserVoiceRef = useRef<string | null>(selectedBrowserVoice);
 
+  const browserTtsPendingCountRef = useRef(0);
+  const browserTtsEpochRef = useRef(0);
+  const cancelBrowserTts = useCallback(() => {
+    browserTtsEpochRef.current += 1;
+    browserTtsPendingCountRef.current = 0;
+    if (typeof window !== "undefined" && window.speechSynthesis) {
+      window.speechSynthesis.cancel();
+    }
+  }, []);
+
   const setTtsEngine = useCallback((engine: "edge" | "voxelle" | "vieneu" | "browser") => {
     if (engine === ttsEngineRef.current) return;
     try { sessionStorage.removeItem(ttsFallbackStorageKey); } catch {}
@@ -401,19 +419,16 @@ export function useRealtimeVoiceInterview({
     setIsConfirmingTtsFallback(false);
     setTtsEngineState(engine);
     ttsEngineRef.current = engine;
-    if (typeof window !== "undefined") {
-      if (engine !== "browser" && window.speechSynthesis) {
-        window.speechSynthesis.cancel();
-      }
+    if (engine !== "browser") {
+      cancelBrowserTts();
     }
-  }, [ttsFallbackStorageKey]);
+  }, [cancelBrowserTts, ttsFallbackStorageKey]);
 
   const setSelectedBrowserVoice = useCallback((voiceName: string | null) => {
     setSelectedBrowserVoiceState(voiceName);
     browserVoiceRef.current = voiceName;
   }, []);
 
-  const browserTtsPendingCountRef = useRef(0);
   const playbackAckRef = useRef<() => void>(() => {});
   const missingAudioSentencesRef = useRef<string[]>([]);
   const startMissingAudioRef = useRef<() => boolean>(() => false);
@@ -422,10 +437,26 @@ export function useRealtimeVoiceInterview({
   const pendingCompletionRef = useRef(false);
   const submissionPendingRef = useRef(false);
 
-  const speakWithBrowserTTS = useCallback((text: string) => {
+  const speakWithBrowserTTS = useCallback((text: string, expectedGeneration?: string | null) => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
     const clean = text.trim();
     if (!clean) return;
+    const epoch = browserTtsEpochRef.current;
+    const gen = expectedGeneration ?? activeGenerationRef.current;
+    if (
+      gen &&
+      (ignoredGenerationsRef.current.has(gen) ||
+        (activeGenerationRef.current !== null && gen !== activeGenerationRef.current))
+    ) {
+      return;
+    }
+
+    const isStaleUtterance = () =>
+      epoch !== browserTtsEpochRef.current ||
+      (gen
+        ? ignoredGenerationsRef.current.has(gen) ||
+          (activeGenerationRef.current !== null && gen !== activeGenerationRef.current)
+        : false);
 
     try {
       const utterance = new SpeechSynthesisUtterance(clean);
@@ -495,6 +526,10 @@ export function useRealtimeVoiceInterview({
       browserTtsPendingCountRef.current += 1;
 
       utterance.onstart = () => {
+        if (isStaleUtterance()) {
+          window.speechSynthesis?.cancel();
+          return;
+        }
         setVoiceStatus("tts:browser", "ready");
         revealSentence(clean, Math.max(1, clean.length / (12 * playbackSpeedRef.current)));
         setIsAudioPlaying(true);
@@ -503,6 +538,7 @@ export function useRealtimeVoiceInterview({
       };
 
       utterance.onend = () => {
+        if (epoch !== browserTtsEpochRef.current) return;
         browserTtsPendingCountRef.current = Math.max(0, browserTtsPendingCountRef.current - 1);
         if (browserTtsPendingCountRef.current === 0) {
           playbackAckRef.current();
@@ -519,6 +555,7 @@ export function useRealtimeVoiceInterview({
       };
 
       utterance.onerror = (event) => {
+        if (epoch !== browserTtsEpochRef.current) return;
         if (event.error !== "canceled" && event.error !== "interrupted") {
           setVoiceStatus("tts:browser", "error");
           setError("Giọng đọc dự phòng không phát được. Phần còn lại vẫn hiển thị bằng chữ.");
@@ -542,7 +579,9 @@ export function useRealtimeVoiceInterview({
     } catch (err) {
       setVoiceStatus("tts:browser", "error");
       console.warn("Browser SpeechSynthesis error:", err);
-      browserTtsPendingCountRef.current = Math.max(0, browserTtsPendingCountRef.current - 1);
+      if (epoch === browserTtsEpochRef.current) {
+        browserTtsPendingCountRef.current = Math.max(0, browserTtsPendingCountRef.current - 1);
+      }
       setError("Giọng đọc dự phòng không phát được. Phần còn lại vẫn hiển thị bằng chữ.");
     }
   }, [activePitch, revealSentence, language]);
@@ -556,7 +595,8 @@ export function useRealtimeVoiceInterview({
         setError("Không thể phát hết giọng AI. Phần còn lại vẫn hiển thị bằng chữ.");
         return false;
       }
-      missing.forEach((sentence) => speakWithBrowserTTS(sentence));
+      const gen = activeGenerationRef.current;
+      missing.forEach((sentence) => speakWithBrowserTTS(sentence, gen));
       return browserTtsPendingCountRef.current > 0;
     };
   });
@@ -579,9 +619,25 @@ export function useRealtimeVoiceInterview({
   const activeGenerationRef = useRef<string | null>(null);
   const ignoredGenerationsRef = useRef(new Set<string>());
   const acknowledgedGenerationRef = useRef<string | null>(null);
-  const subtitlesRef = useRef(new Map<number, string>());
+  const subtitlesRef = useRef(new Map<string, string>());
 
   const fullAiTextAccumulatorRef = useRef<string>("");
+  const stopAllAudioPlayback = useCallback(() => {
+    if (playbackReadyTimerRef.current) {
+      clearTimeout(playbackReadyTimerRef.current);
+      playbackReadyTimerRef.current = null;
+    }
+    if (spokenTextTimerRef.current) {
+      clearInterval(spokenTextTimerRef.current);
+      spokenTextTimerRef.current = null;
+    }
+    missingAudioSentencesRef.current = [];
+    if (playerRef.current) playerRef.current.stop();
+    cancelBrowserTts();
+    setIsAudioPlaying(false);
+    setSpokenText("");
+    setCurrentSubtitle("");
+  }, [cancelBrowserTts]);
   const questionsPerStage = useMemo(
     () =>
       Object.fromEntries(
@@ -776,25 +832,17 @@ export function useRealtimeVoiceInterview({
     setIsAudioMuted((prev) => {
       const next = !prev;
       playerRef.current?.setMuted(next);
-      if (typeof window !== "undefined" && window.speechSynthesis && next) {
-        window.speechSynthesis.cancel();
-        browserTtsPendingCountRef.current = 0;
+      if (next) {
+        cancelBrowserTts();
       }
       return next;
     });
-  }, []);
+  }, [cancelBrowserTts]);
 
   // Interrupt AI immediately (Xiaozhi Abort / Barge-in)
   const interruptAi = useCallback(() => {
     if (activeGenerationRef.current) ignoredGenerationsRef.current.add(activeGenerationRef.current);
-    if (playerRef.current) {
-      playerRef.current.stop();
-    }
-    if (typeof window !== "undefined" && window.speechSynthesis) {
-      window.speechSynthesis.cancel();
-      browserTtsPendingCountRef.current = 0;
-    }
-    setIsAudioPlaying(false);
+    stopAllAudioPlayback();
     serverHasFinishedTurnRef.current = false;
     if (pendingCompletionRef.current) {
       setIsCompleted(true);
@@ -806,21 +854,22 @@ export function useRealtimeVoiceInterview({
     sendMessage({ type: "abort" });
     aiStateRef.current = "thinking";
     setAiState("thinking");
-  }, [sendMessage]);
+  }, [sendMessage, stopAllAudioPlayback]);
 
 
   // Re-roll current situational question
   const rerollQuestion = useCallback(() => {
     if (!sendMessage({ type: "reroll_question" })) return;
-    if (playerRef.current) playerRef.current.stop();
-    if (typeof window !== "undefined" && window.speechSynthesis) {
-      window.speechSynthesis.cancel();
-      browserTtsPendingCountRef.current = 0;
+    if (activeGenerationRef.current) {
+      ignoredGenerationsRef.current.add(activeGenerationRef.current);
+      activeGenerationRef.current = null;
     }
+    stopAllAudioPlayback();
+    subtitlesRef.current.clear();
     serverHasFinishedTurnRef.current = false;
     submissionPendingRef.current = true;
     setAiState("thinking");
-  }, [sendMessage]);
+  }, [sendMessage, stopAllAudioPlayback]);
 
   // Manual Stage Advance
   const skipToNextStage = useCallback(() => {
@@ -832,18 +881,25 @@ export function useRealtimeVoiceInterview({
     if (!pendingTransition || aiStateRef.current !== "listening" ||
         !sendMessage({ type: "stage_transition_confirm", proposal_id: pendingTransition.proposalId,
           stage_version: pendingTransition.stageVersion })) return;
+    if (activeGenerationRef.current) {
+      ignoredGenerationsRef.current.add(activeGenerationRef.current);
+      activeGenerationRef.current = null;
+    }
+    stopAllAudioPlayback();
+    subtitlesRef.current.clear();
     setIsConfirmingTransition(true);
     serverHasFinishedTurnRef.current = false;
     submissionPendingRef.current = true;
     setAiState("thinking");
-  }, [sendMessage, pendingTransition]);
+  }, [sendMessage, pendingTransition, stopAllAudioPlayback]);
 
   // Stage Transition deferral (user wants to say more)
   const deferStageTransition = useCallback((continueMessage?: string) => {
     if (!pendingTransition || aiStateRef.current !== "listening") return;
-    sendMessage({ type: "stage_transition_defer", continue_message: continueMessage,
-      proposal_id: pendingTransition.proposalId, stage_version: pendingTransition.stageVersion });
-  }, [sendMessage, pendingTransition]);
+    if (!sendMessage({ type: "stage_transition_defer", continue_message: continueMessage,
+      proposal_id: pendingTransition.proposalId, stage_version: pendingTransition.stageVersion })) return;
+    stopAllAudioPlayback();
+  }, [sendMessage, pendingTransition, stopAllAudioPlayback]);
 
   // Request Hint in Guided Mode
   const requestHint = useCallback(() => {
@@ -871,11 +927,7 @@ export function useRealtimeVoiceInterview({
       return false;
     }
 
-    if (playerRef.current) playerRef.current.stop();
-    if (typeof window !== "undefined" && window.speechSynthesis) {
-      window.speechSynthesis.cancel();
-      browserTtsPendingCountRef.current = 0;
-    }
+    stopAllAudioPlayback();
 
     const sent = sendMessage({ type: "stop_session" });
     if (sent) {
@@ -887,7 +939,7 @@ export function useRealtimeVoiceInterview({
       setError("Không thể gửi yêu cầu dừng phỏng vấn. Vui lòng thử lại.");
       return false;
     }
-  }, [sendMessage]);
+  }, [sendMessage, stopAllAudioPlayback]);
 
   // Send Typed Text Message
   const sendTextMessage = useCallback(
@@ -898,11 +950,12 @@ export function useRealtimeVoiceInterview({
         duration_seconds: durationSeconds })) return false;
       submissionPendingRef.current = true;
 
-      if (playerRef.current) playerRef.current.stop();
-      if (typeof window !== "undefined" && window.speechSynthesis) {
-        window.speechSynthesis.cancel();
-        browserTtsPendingCountRef.current = 0;
+      if (activeGenerationRef.current) {
+        ignoredGenerationsRef.current.add(activeGenerationRef.current);
+        activeGenerationRef.current = null;
       }
+      stopAllAudioPlayback();
+      subtitlesRef.current.clear();
       serverHasFinishedTurnRef.current = false;
       aiStateRef.current = "thinking";
       setAiState("thinking");
@@ -1126,7 +1179,16 @@ export function useRealtimeVoiceInterview({
           const type = data.type;
           const generation = data.generation_id as string | undefined;
           if (generation && ignoredGenerationsRef.current.has(generation) && type !== "interrupted" && type !== "tts_fallback_consent_result" && !(type === "state" && data.state === "LISTEN")) return;
-          if (generation && type !== "interrupted" && type !== "tts_fallback_consent_result" && generation !== activeGenerationRef.current) {
+          if (generation && type !== "interrupted" && type !== "tts_fallback_consent_result" && !(type === "state" && data.state === "LISTEN") && generation !== activeGenerationRef.current) {
+            if (activeGenerationRef.current) {
+              ignoredGenerationsRef.current.add(activeGenerationRef.current);
+            }
+            stopAllAudioPlayback();
+            subtitlesRef.current.clear();
+            fullAiTextAccumulatorRef.current = "";
+            setCurrentQuestion("");
+            acknowledgedGenerationRef.current = null;
+            serverHasFinishedTurnRef.current = false;
             activeGenerationRef.current = generation;
             browserFallbackRef.current = false;
             showTextDuringTtsFallbackRef.current = false;
@@ -1141,11 +1203,16 @@ export function useRealtimeVoiceInterview({
                 setAiState("listening");
               }
             } else if (rawState === "THINK") {
+              if (activeGenerationRef.current && (!generation || generation !== activeGenerationRef.current)) {
+                ignoredGenerationsRef.current.add(activeGenerationRef.current);
+                activeGenerationRef.current = null;
+              }
               serverHasFinishedTurnRef.current = false;
-              missingAudioSentencesRef.current = [];
+              acknowledgedGenerationRef.current = null;
+              stopAllAudioPlayback();
               subtitlesRef.current.clear();
-              setSpokenText("");
-              if (spokenTextTimerRef.current) clearInterval(spokenTextTimerRef.current);
+              fullAiTextAccumulatorRef.current = "";
+              setCurrentQuestion("");
               playerRef.current?.setExpectingMoreAudio(responseModeRef.current === "voice");
               setAiState("thinking");
             } else if (rawState === "SPEAK") {
@@ -1270,12 +1337,14 @@ export function useRealtimeVoiceInterview({
             if (data.phase === "browser") {
               browserFallbackRef.current = true;
               playerRef.current?.setExpectingMoreAudio(false);
-              const sentence = subtitlesRef.current.get(data.sentence_index) || data.sentence;
+              const subGen = generation || activeGenerationRef.current || "";
+              const subKey = `${subGen}:${data.sentence_index}`;
+              const sentence = subtitlesRef.current.get(subKey) || data.sentence;
               if (sentence && ttsEngineRef.current !== "browser") {
                 missingAudioSentencesRef.current.push(sentence);
                 if (!playerRef.current?.isPlaying()) startMissingAudioRef.current();
               }
-              subtitlesRef.current.delete(data.sentence_index);
+              subtitlesRef.current.delete(subKey);
             }
           } else if (type === "tts_fallback_consent") {
             if (typeof data.generation_id === "string" && (data.phase === "backup" || data.phase === "browser")) {
@@ -1299,12 +1368,14 @@ export function useRealtimeVoiceInterview({
               }
             }
           } else if (type === "subtitle") {
-            subtitlesRef.current.set(data.sentence_index, data.sentence || "");
+            const subGen = generation || activeGenerationRef.current || "";
+            const subKey = `${subGen}:${data.sentence_index}`;
+            subtitlesRef.current.set(subKey, data.sentence || "");
             if (ttsEngineRef.current === "browser" && data.sentence) {
-              speakWithBrowserTTS(data.sentence);
+              speakWithBrowserTTS(data.sentence, subGen);
             } else if (browserFallbackRef.current && data.sentence && responseModeRef.current === "voice") {
               missingAudioSentencesRef.current.push(data.sentence);
-              subtitlesRef.current.delete(data.sentence_index);
+              subtitlesRef.current.delete(subKey);
               if (!playerRef.current?.isPlaying()) startMissingAudioRef.current();
             }
           } else if (type === "audio") {
@@ -1315,6 +1386,9 @@ export function useRealtimeVoiceInterview({
             if (data.audio_data && playerRef.current) {
               const engine = ttsEngineRef.current;
               const isFallback = showTextDuringTtsFallbackRef.current;
+              if (browserTtsPendingCountRef.current > 0) {
+                cancelBrowserTts();
+              }
               const context = playerRef.current.getAudioContext();
               if (context.state === "suspended") {
                 setAudioBlockedByAutoplay(true);
@@ -1324,8 +1398,13 @@ export function useRealtimeVoiceInterview({
               } else {
                 setAudioBlockedByAutoplay(false);
               }
-              const subtitle = subtitlesRef.current.get(data.sentence_index) || "";
+              const audioGen = generation || activeGenerationRef.current || "";
+              const subKey = `${audioGen}:${data.sentence_index}`;
+              const subtitle = subtitlesRef.current.get(subKey) || "";
               void playerRef.current.enqueueBase64(data.audio_data, (duration) => {
+                if (audioGen && (ignoredGenerationsRef.current.has(audioGen) || audioGen !== activeGenerationRef.current)) {
+                  return;
+                }
                 if (!isFallback) setVoiceStatus(`tts:${engine}`, "ready");
                 setIsAudioPlaying(true);
                 setAiState("speaking");
@@ -1334,28 +1413,28 @@ export function useRealtimeVoiceInterview({
               }, () => {
                 if (!isFallback) setVoiceStatus(`tts:${engine}`, "error");
               });
-              subtitlesRef.current.delete(data.sentence_index);
+              subtitlesRef.current.delete(subKey);
             }
           } else if (type === "interrupted") {
             if (generation) ignoredGenerationsRef.current.add(generation);
-            missingAudioSentencesRef.current = [];
-            if (playerRef.current) playerRef.current.stop();
-            if (typeof window !== "undefined" && window.speechSynthesis) {
-              window.speechSynthesis.cancel();
-              browserTtsPendingCountRef.current = 0;
-            }
+            if (activeGenerationRef.current === generation) activeGenerationRef.current = null;
+            stopAllAudioPlayback();
+            subtitlesRef.current.clear();
             serverHasFinishedTurnRef.current = false;
             if (!submissionPendingRef.current) setAiState("listening");
             fullAiTextAccumulatorRef.current = "";
             setCurrentQuestion("");
-            setSpokenText("");
-            if (spokenTextTimerRef.current) clearInterval(spokenTextTimerRef.current);
           } else if (type === "done") {
             submissionPendingRef.current = false;
             serverHasFinishedTurnRef.current = true;
+            const doneGen = generation || activeGenerationRef.current || "";
+            const genPrefix = `${doneGen}:`;
             const missingSentences = Array.isArray(data.missing_audio_sentences)
               ? data.missing_audio_sentences
-              : [...subtitlesRef.current.entries()].sort(([first], [second]) => first - second).map(([, sentence]) => sentence);
+              : [...subtitlesRef.current.entries()]
+                  .filter(([key]) => key.startsWith(genPrefix))
+                  .sort(([first], [second]) => Number(first.slice(genPrefix.length)) - Number(second.slice(genPrefix.length)))
+                  .map(([, sentence]) => sentence);
             if (!browserFallbackRef.current) {
               missingAudioSentencesRef.current = ttsEngineRef.current === "browser" || responseModeRef.current !== "voice"
                 ? [] : missingSentences.filter((sentence: unknown): sentence is string => typeof sentence === "string" && Boolean(sentence.trim()));
@@ -1364,7 +1443,7 @@ export function useRealtimeVoiceInterview({
             playerRef.current?.setExpectingMoreAudio(false);
             if (!playerRef.current?.isPlaying()) startMissingAudioRef.current();
             playbackAckRef.current();
-            if (ttsEngineRef.current === "browser" && browserTtsPendingCountRef.current === 0) {
+            if (ttsEngineRef.current === "browser" && browserTtsPendingCountRef.current === 0 && !playerRef.current?.isPlaying()) {
               setIsAudioPlaying(false);
               setAiState("listening");
             }
@@ -1461,13 +1540,7 @@ export function useRealtimeVoiceInterview({
         submissionPendingRef.current = false;
         setPendingTransition(null);
         setIsConfirmingTransition(false);
-        playerRef.current?.stop();
-        if (typeof window !== "undefined" && window.speechSynthesis) {
-          window.speechSynthesis.cancel();
-          browserTtsPendingCountRef.current = 0;
-        }
-        missingAudioSentencesRef.current = [];
-        setIsAudioPlaying(false);
+        stopAllAudioPlayback();
         if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
 
         if (event.code === 1000 || isManuallyClosedRef.current || isCompleted) {
@@ -1500,8 +1573,7 @@ export function useRealtimeVoiceInterview({
       isManuallyClosedRef.current = true;
       if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
       if (reconnectTimeoutRef.current) clearTimeout(reconnectTimeoutRef.current);
-      if (playbackReadyTimerRef.current) clearTimeout(playbackReadyTimerRef.current);
-      if (playerRef.current) playerRef.current.stop();
+      stopAllAudioPlayback();
       cleanupSocket(wsRef.current);
       wsRef.current = null;
     };
