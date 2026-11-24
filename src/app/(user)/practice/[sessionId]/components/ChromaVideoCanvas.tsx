@@ -38,6 +38,12 @@ export function ChromaVideoCanvas({
     }
   }, [width, height]);
 
+  // Reset error/loaded state when videoSrc changes
+  useEffect(() => {
+    setHasVideoError(false);
+    setIsVideoLoaded(false);
+  }, [videoSrc]);
+
   // Chroma Key Frame Processor (Removes green screen with edge despill)
   const processAndDrawFrame = useCallback(() => {
     const video = videoRef.current;
@@ -122,10 +128,19 @@ export function ChromaVideoCanvas({
     renderLoopRef.current = renderLoop;
   }, [renderLoop]);
 
+  // Draw initial frame immediately if video is already cached/ready on mount
+  useEffect(() => {
+    const video = videoRef.current;
+    if (video && video.readyState >= 2 && !isVideoLoaded) {
+      setIsVideoLoaded(true);
+      processAndDrawFrame();
+    }
+  }, [videoSrc, isVideoLoaded, processAndDrawFrame]);
+
   // Synchronize video playback with AI speaking state
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !isVideoLoaded) return;
+    if (!video || !isVideoLoaded || hasVideoError) return;
 
     if (isPlaying) {
       video
@@ -152,7 +167,9 @@ export function ChromaVideoCanvas({
         cancelAnimationFrame(animFrameIdRef.current);
       }
     };
-  }, [isPlaying, isVideoLoaded, renderLoop, processAndDrawFrame]);
+  }, [isPlaying, isVideoLoaded, hasVideoError, renderLoop, processAndDrawFrame]);
+
+  const isExternalUrl = /^https?:\/\//i.test(videoSrc);
 
   return (
     <div
@@ -164,6 +181,8 @@ export function ChromaVideoCanvas({
         alignItems: "center",
         justifyContent: "center",
         margin: "0 auto",
+        overflow: "hidden",
+        borderRadius: "20px",
       }}
     >
       {/* Hidden processing video */}
@@ -173,9 +192,10 @@ export function ChromaVideoCanvas({
         playsInline
         muted
         loop
-        crossOrigin="anonymous"
+        crossOrigin={isExternalUrl ? "anonymous" : undefined}
         preload="auto"
         onLoadedData={() => {
+          setHasVideoError(false);
           setIsVideoLoaded(true);
           // Immediately process and display first resting frame (green removed)
           setTimeout(() => {
@@ -187,20 +207,22 @@ export function ChromaVideoCanvas({
       />
 
       {/* Visible transparent Chroma Canvas */}
-      <canvas
-        ref={canvasRef}
-        width={width}
-        height={height}
-        className={className}
-        style={{
-          width: "100%",
-          height: "100%",
-          objectFit: "contain",
-          filter: "drop-shadow(0 16px 32px rgba(33, 25, 20, 0.22))",
-          borderRadius: "20px",
-        }}
-        aria-label={`AI Interviewer Video: ${characterName}`}
-      />
+      {!hasVideoError && (
+        <canvas
+          ref={canvasRef}
+          width={width}
+          height={height}
+          className={className}
+          style={{
+            width: "100%",
+            height: "100%",
+            objectFit: "contain",
+            filter: "drop-shadow(0 16px 32px rgba(33, 25, 20, 0.22))",
+            borderRadius: "20px",
+          }}
+          aria-label={`AI Interviewer Video: ${characterName}`}
+        />
+      )}
 
       {/* Fallback image if video fails */}
       {hasVideoError && (
@@ -209,7 +231,13 @@ export function ChromaVideoCanvas({
           src={fallbackImageUrl}
           alt={characterName}
           className={className}
-          style={{ width, height, objectFit: "cover", borderRadius: "24px" }}
+          style={{
+            width: "100%",
+            height: "100%",
+            objectFit: "cover",
+            objectPosition: "center top",
+            borderRadius: "20px",
+          }}
         />
       )}
     </div>

@@ -627,6 +627,7 @@
   justify-content: center;
   margin: 0 auto;
   border-radius: 24px;
+  overflow: hidden;
 }
 
 .speakingHaloRing {
