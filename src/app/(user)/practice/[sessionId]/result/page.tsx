@@ -19,7 +19,6 @@ import {
 import { historyApi } from "@/services/historyApi";
 import { SessionResultData } from "@/types/analytics";
 import { SpeechQualityCard } from "@/components/analytics/SpeechQualityCard";
-import { StarBreakdownCard } from "@/components/analytics/StarBreakdownCard";
 import { AudioPlayerTurn } from "@/components/analytics/AudioPlayerTurn";
 import styles from "./result.module.css";
 
@@ -68,6 +67,7 @@ export default function InterviewResultPage({
     setLoading(true);
     setLoadError(false);
     try {
+      if (data?.evaluation_status === "partial") await historyApi.retryMissingEvaluations(sessionId);
       setData(await historyApi.getSessionResult(sessionId, true));
     } catch {
       setLoadError(true);
@@ -116,11 +116,12 @@ export default function InterviewResultPage({
           <h1 className={styles.title}>
             Kết Quả & Báo Cáo Kỹ Năng
           </h1>
+          {loadError && <p role="alert" className={styles.meta}>Chấm bù chưa thành công. Vui lòng thử lại sau.</p>}
           <p className={styles.meta}>
             <Clock className="w-3.5 h-3.5 text-[#d98236]" />
-            <span>{result.evaluation_status === "ready" ? "Đã chấm đủ các lượt chuyên môn" :
+            <span>{result.evaluation_status === "ready" ? (result.scoring_version === 2 ? "Đã chấm đủ các nhóm câu hỏi" : "Đã chấm đủ các lượt chuyên môn") :
               result.evaluation_status === "unavailable" ? "Chưa có câu trả lời chuyên môn để chấm" :
-              `Đã chấm ${result.evaluated_turns}/${result.eligible_turns} lượt chuyên môn`}</span>
+              `Đã chấm ${result.evaluated_turns}/${result.eligible_turns} ${result.scoring_version === 2 ? "nhóm câu hỏi" : "lượt chuyên môn"}`}</span>
           </p>
         </div>
 
@@ -128,7 +129,7 @@ export default function InterviewResultPage({
           {(result.evaluation_status !== "ready" || loadError) && (
             <button type="button" onClick={refreshResult} disabled={loading} className={styles.ghostBtn}>
               <RefreshCw className={`w-4 h-4 ${loading ? styles.loadingSpinner : ""}`} />
-              <span>{loading ? "Đang cập nhật" : "Kiểm tra lại điểm"}</span>
+              <span>{loading ? "Đang chấm bù..." : result.evaluation_status === "partial" ? "Chấm lại lượt còn thiếu" : "Kiểm tra lại điểm"}</span>
             </button>
           )}
           <a
@@ -172,7 +173,7 @@ export default function InterviewResultPage({
             <Award className="w-4 h-4 text-[#d98236]" />
             <span>{result.readiness_badge}</span>
           </div>
-          {result.evaluation_status === "ready" && (
+          {result.evaluation_status === "ready" && result.scoring_version !== 2 && (
             <p className={styles.meta}>Với kịch bản JD, các lượt đào sâu cùng nội dung được gộp trước khi tính điểm tổng.</p>
           )}
           {result.evaluation_status !== "ready" && (
@@ -229,7 +230,7 @@ export default function InterviewResultPage({
         </div>
       </div>
 
-      {/* Speech Quality & STAR Breakdown */}
+      {/* Speech Quality */}
       <div className={styles.analyticsGrid}>
         {(result.speaking_pace_wpm !== null || result.filler_count !== null) && <SpeechQualityCard
           wpm={result.speaking_pace_wpm}
@@ -239,8 +240,27 @@ export default function InterviewResultPage({
           pauseDuration={result.pause_duration}
         />}
 
-        {result.star_analysis && <StarBreakdownCard analysis={result.star_analysis} />}
       </div>
+
+      {result.scoring_version === 2 && (
+        <div className={styles.turnsSection}>
+          <h2 className={styles.turnsTitle}>Điểm theo câu hỏi gốc</h2>
+          <p className={styles.turnsDesc}>Câu hỏi đào sâu và câu trả lời được đánh giá chung trong từng nhóm; câu chưa hỏi tính 0 điểm.</p>
+          <div className={styles.turnsList}>
+            {result.group_scores?.map((group) => (
+              <div className={styles.turnItem} key={group.question_id}>
+                <div className={styles.turnHeaderBtn}>
+                  <div className="min-w-0">
+                    <strong>{group.question}</strong>
+                    <p className={styles.turnPreview}>{group.stage} · {group.feedback === "not_asked" ? "Chưa hỏi" : group.feedback === "polite_decline" ? "Từ chối lịch sự" : group.feedback === "empty_or_rude" ? "Chưa có nội dung trả lời" : group.feedback === "pending" ? "Đang chờ JEV chấm" : "JEV đã chấm toàn bộ nhóm"}</p>
+                  </div>
+                  <span className={styles.turnScoreBadge}>{group.score === null ? "—" : group.score.toFixed(2)} / {group.max_score.toFixed(2)}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Detailed Turn-by-Turn Accordion Review */}
       <div className={styles.turnsSection}>
@@ -278,7 +298,7 @@ export default function InterviewResultPage({
                         <span className={styles.turnSpeakerName}>
                           Lượt #{turn.turn_number} · {hasAnswer && !isCandidate ? "AI · Ứng viên" : isCandidate ? "Ứng viên trả lời" : "AI Người phỏng vấn"}
                         </span>
-                        {turn.overall_score !== null && (
+                        {result.scoring_version !== 2 && turn.overall_score !== null && (
                           <span className={styles.turnScoreBadge}>
                             {turn.overall_score} điểm
                           </span>
@@ -316,7 +336,7 @@ export default function InterviewResultPage({
                     )}
 
                     {/* Feedback and Rubric Scores if candidate turn */}
-                    {hasAnswer && turn.feedback_text && (
+                    {result.scoring_version !== 2 && hasAnswer && turn.feedback_text && (
                       <div className={styles.feedbackBox}>
                         <div className={styles.feedbackHeader}>
                           <Sparkles className="w-4 h-4 text-[#d98236]" />

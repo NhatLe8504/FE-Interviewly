@@ -149,5 +149,7 @@ export interface SessionResultData {
   evaluation_status: "ready" | "pending" | "partial" | "unavailable";
   evaluated_turns: number;
   eligible_turns: number;
+  scoring_version?: number;
+  group_scores?: Array<{ question_id: string; stage: string; question: string; score: number | null; max_score: number; feedback: string }>;
   turns: TurnDetail[];
 }

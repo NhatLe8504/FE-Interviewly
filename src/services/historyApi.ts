@@ -35,6 +35,16 @@ export const historyApi = {
       .unwrap();
   },
 
+  async retryMissingEvaluations(sessionId: number | string): Promise<void> {
+    const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
+    const token = getStoredToken();
+    const response = await fetch(`${baseUrl}/api/v1/interviews/sessions/${sessionId}/evaluations/retry`, {
+      method: "POST",
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!response.ok) throw new Error("Chấm bù chưa thành công. Vui lòng thử lại sau.");
+  },
+
   getPdfDownloadUrl(sessionId: number | string): string {
     const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
     const token = getStoredToken();

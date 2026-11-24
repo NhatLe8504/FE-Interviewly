@@ -328,7 +328,7 @@ export function AdminSettingsClient() {
                         </SelectTrigger>
                         <SelectContent>
                           <SelectItem value="edge_tts">Microsoft Edge TTS (Tốc độ cao & Miễn phí)</SelectItem>
-                          <SelectItem value="elevenlabs">ElevenLabs Multilingual v2</SelectItem>
+                          <SelectItem value="voxelle">Voxelle AI Studio Pro</SelectItem>
                           <SelectItem value="fpt_ai">FPT AI Text-to-Speech</SelectItem>
                         </SelectContent>
                       </Select>
