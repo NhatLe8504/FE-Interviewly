@@ -138,7 +138,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const res = await authApi.login(payload);
     setToken(res.access_token);
     try {
-      const profile = await authApi.getMe();
+      const profile = await authApi.getMe(true);
       setUser(profile);
       if (typeof window !== "undefined") {
         localStorage.setItem("interviewly_user", JSON.stringify(profile));
@@ -158,7 +158,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const res = await authApi.googleAuth({ credential });
     setToken(res.access_token);
     try {
-      const profile = await authApi.getMe();
+      const profile = await authApi.getMe(true);
       const combinedProfile: UserOut = {
         ...profile,
         needs_password: res.needs_password !== undefined ? res.needs_password : profile?.needs_password,

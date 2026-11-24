@@ -101,7 +101,7 @@ export default function AuthPanel({
     }
 
     // 3. Otherwise redirect to admin or home
-    if (userProfile?.role === "admin") {
+    if (userProfile?.role?.toLowerCase() === "admin") {
       router.push("/admin");
       router.refresh();
       return;
@@ -114,9 +114,16 @@ export default function AuthPanel({
       router.refresh();
       return;
     }
+
+    if (variant === "modal") {
+      router.back();
+      router.refresh();
+      return;
+    }
+
     router.push("/");
     router.refresh();
-  }, [router]);
+  }, [router, variant]);
 
   // Initialize Google Identity Services (GSI)
   useEffect(() => {
@@ -243,14 +250,15 @@ export default function AuthPanel({
   };
 
   const handleSendOtp = async () => {
-    if (!/^\S+@\S+\.\S+$/.test(email)) {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!/^\S+@\S+\.\S+$/.test(cleanEmail)) {
       setError("Vui lòng nhập địa chỉ email hợp lệ để nhận mã OTP.");
       return;
     }
     try {
       setOtpLoading(true);
       setError(null);
-      const res = await authApi.sendOtp({ email, purpose: "verify_email" });
+      const res = await authApi.sendOtp({ email: cleanEmail, purpose: "verify_email" });
       setShowOtpField(true);
       setOtpCountdown(60);
       const msg = res.message || "Mã OTP 6 chữ số đã được gửi tới email của bạn.";
@@ -264,6 +272,7 @@ export default function AuthPanel({
   };
 
   const handleVerifyOtp = async () => {
+    const cleanEmail = email.trim().toLowerCase();
     if (!otp.trim()) {
       setError("Vui lòng nhập mã OTP đã nhận.");
       return;
@@ -271,7 +280,7 @@ export default function AuthPanel({
     try {
       setOtpLoading(true);
       setError(null);
-      const res = await authApi.verifyOtp({ email, otp: otp.trim(), purpose: "verify_email" });
+      const res = await authApi.verifyOtp({ email: cleanEmail, otp: otp.trim(), purpose: "verify_email" });
       setOtpVerified(true);
       const msg = res.message || "Xác thực OTP thành công!";
       setSuccessMsg(msg);
@@ -360,7 +369,8 @@ export default function AuthPanel({
     setError(null);
     setSuccessMsg(null);
 
-    if (!/^\S+@\S+\.\S+$/.test(email)) {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!/^\S+@\S+\.\S+$/.test(cleanEmail)) {
       setError("Vui lòng nhập đúng định dạng email.");
       return;
     }
@@ -373,17 +383,29 @@ export default function AuthPanel({
 
       try {
         setLoading(true);
-        await login({ email, password });
+        const tokenRes = await login({ email: cleanEmail, password });
+        let profile = null;
+        try {
+          profile = await authApi.getMe(true);
+        } catch {}
         setDone(true);
         setFlashToast({
           variant: "success",
           title: "Đăng nhập thành công!",
           description: "Chào mừng bạn quay trở lại với Interviewly.",
         });
-        router.push("/");
-        router.refresh();
+        handlePostAuthRedirect(tokenRes, profile);
       } catch (err: any) {
-        setError(err.message || "Tài khoản hoặc mật khẩu không chính xác.");
+        const detail = err?.data?.detail;
+        let msg = "Tài khoản hoặc mật khẩu không chính xác.";
+        if (typeof detail === "string") {
+          msg = detail;
+        } else if (Array.isArray(detail)) {
+          msg = detail.map((e: any) => e.msg || e).join(", ");
+        } else if (err?.message) {
+          msg = err.message;
+        }
+        setError(msg);
       } finally {
         setLoading(false);
       }
@@ -406,7 +428,7 @@ export default function AuthPanel({
         setLoading(true);
         await register({
           full_name: fullName.trim(),
-          email,
+          email: cleanEmail,
           password,
           otp: otp.trim() || null,
         });
@@ -419,10 +441,10 @@ export default function AuthPanel({
         });
 
         try {
-          const tokenRes = await login({ email, password });
+          const tokenRes = await login({ email: cleanEmail, password });
           let profile = null;
           try {
-            profile = await authApi.getMe();
+            profile = await authApi.getMe(true);
           } catch {}
           handlePostAuthRedirect(tokenRes, profile);
         } catch {
@@ -431,7 +453,16 @@ export default function AuthPanel({
           }, 1500);
         }
       } catch (err: any) {
-        setError(err.message || "Đăng ký không thành công. Vui lòng kiểm tra lại thông tin.");
+        const detail = err?.data?.detail;
+        let msg = "Đăng ký không thành công. Vui lòng kiểm tra lại thông tin.";
+        if (typeof detail === "string") {
+          msg = detail;
+        } else if (Array.isArray(detail)) {
+          msg = detail.map((e: any) => e.msg || e).join(", ");
+        } else if (err?.message) {
+          msg = err.message;
+        }
+        setError(msg);
       } finally {
         setLoading(false);
       }
