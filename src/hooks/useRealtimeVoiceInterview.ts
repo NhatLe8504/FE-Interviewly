@@ -3,6 +3,7 @@ import type { QuestionIntentContext, StageConfigIn } from "@/types/interview";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getStoredToken } from "@/services/apiClient";
+import { setVoiceStatus } from "@/lib/speech/voiceStatus";
 import { clampInterviewPlaybackSpeed, DEFAULT_INTERVIEW_PLAYBACK_SPEED, takePrimedInterviewAudioContext } from "@/lib/interviewAudio";
 
 export type AiVoiceState = "idle" | "listening" | "thinking" | "speaking" | "completed";
@@ -32,7 +33,7 @@ export interface StageTransitionProposal {
   kind: "stage" | "end";
   proposalId: string;
   stageVersion: number;
-  reason: "ready" | "overtime";
+  reason: "ready" | "overtime" | "candidate_welfare";
   remainingRequired: number;
   currentStage: string;
   nextStage: string;
@@ -160,13 +161,16 @@ class StreamingAudioPlayer {
     this.startEndCheck();
   }
 
-  public enqueueBase64(base64Data: string, onStart: (duration: number) => void): Promise<void> {
+  public enqueueBase64(base64Data: string, onStart: (duration: number) => void, onError: () => void): Promise<void> {
     this.isExpectingMoreAudio = true;
     const version = this.playbackVersion;
     this.pendingDecodes += 1;
     this.decodeQueue = this.decodeQueue.then(async () => {
       try {
         if (version === this.playbackVersion) await this.decodeAndSchedule(base64Data, onStart, version);
+      } catch (err) {
+        console.warn("StreamingAudioPlayer decode/schedule error:", err);
+        if (version === this.playbackVersion) onError();
       } finally {
         if (version === this.playbackVersion) this.pendingDecodes -= 1;
       }
@@ -175,47 +179,43 @@ class StreamingAudioPlayer {
   }
 
   private async decodeAndSchedule(base64Data: string, onStart: (duration: number) => void, version: number): Promise<void> {
-    try {
-      const ctx = this.getAudioContext();
-      const binaryString = atob(base64Data);
-      const len = binaryString.length;
-      const bytes = new Uint8Array(len);
-      for (let i = 0; i < len; i++) {
-        bytes[i] = binaryString.charCodeAt(i);
-      }
-
-      // decodeAudioData consumes the buffer, slice to prevent detached buffer issues
-      const audioBuffer = await ctx.decodeAudioData(bytes.buffer.slice(0));
-      if (version !== this.playbackVersion) return;
-
-      const source = ctx.createBufferSource();
-      source.buffer = audioBuffer;
-      const playbackSpeed = this.playbackSpeed;
-      source.playbackRate.value = playbackSpeed;
-      source.connect(this.gainNode!);
-
-      const currentTime = ctx.currentTime;
-      const startTime = Math.max(this.scheduledEndTime, currentTime);
-      source.start(startTime);
-      this.scheduledEndTime = startTime + audioBuffer.duration / playbackSpeed;
-      this.activeSources.push(source);
-      this.scheduledSubtitles.push({ startsAt: startTime, onStart: () => onStart(audioBuffer.duration / playbackSpeed) });
-
-      if (this.onPlayStateChange) {
-        this.onPlayStateChange(true);
-      }
-
-      source.onended = () => {
-        const idx = this.activeSources.indexOf(source);
-        if (idx !== -1) {
-          this.activeSources.splice(idx, 1);
-        }
-      };
-
-      this.startEndCheck();
-    } catch (err) {
-      console.warn("StreamingAudioPlayer decode/schedule error:", err);
+    const ctx = this.getAudioContext();
+    const binaryString = atob(base64Data);
+    const len = binaryString.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+      bytes[i] = binaryString.charCodeAt(i);
     }
+
+    // decodeAudioData consumes the buffer, slice to prevent detached buffer issues
+    const audioBuffer = await ctx.decodeAudioData(bytes.buffer.slice(0));
+    if (version !== this.playbackVersion) return;
+
+    const source = ctx.createBufferSource();
+    source.buffer = audioBuffer;
+    const playbackSpeed = this.playbackSpeed;
+    source.playbackRate.value = playbackSpeed;
+    source.connect(this.gainNode!);
+
+    const currentTime = ctx.currentTime;
+    const startTime = Math.max(this.scheduledEndTime, currentTime);
+    source.start(startTime);
+    this.scheduledEndTime = startTime + audioBuffer.duration / playbackSpeed;
+    this.activeSources.push(source);
+    this.scheduledSubtitles.push({ startsAt: startTime, onStart: () => onStart(audioBuffer.duration / playbackSpeed) });
+
+    if (this.onPlayStateChange) {
+      this.onPlayStateChange(true);
+    }
+
+    source.onended = () => {
+      const idx = this.activeSources.indexOf(source);
+      if (idx !== -1) {
+        this.activeSources.splice(idx, 1);
+      }
+    };
+
+    this.startEndCheck();
   }
 
   private startEndCheck() {
@@ -387,40 +387,21 @@ export function useRealtimeVoiceInterview({
   const [audioBlockedByAutoplay, setAudioBlockedByAutoplay] = useState(false);
 
   // TTS Engine: cloud providers or local Web Speech API
-  const [ttsEngine, setTtsEngineState] = useState<"edge" | "elevenlabs" | "vieneu" | "browser">(() => {
-    if (typeof window !== "undefined") {
-      try {
-        const saved = localStorage.getItem("preferred_tts_engine");
-        if (saved === "browser" || saved === "edge" || saved === "elevenlabs" || saved === "vieneu") return saved;
-      } catch {}
-    }
-    return "browser";
-  });
-  const ttsEngineRef = useRef<"edge" | "elevenlabs" | "vieneu" | "browser">(ttsEngine);
+  const [ttsEngine, setTtsEngineState] = useState<"edge" | "voxelle" | "vieneu" | "browser">("browser");
+  const ttsEngineRef = useRef<"edge" | "voxelle" | "vieneu" | "browser">(ttsEngine);
 
-  const [selectedBrowserVoice, setSelectedBrowserVoiceState] = useState<string | null>(() => {
-    if (typeof window !== "undefined") {
-      try {
-        return localStorage.getItem("preferred_browser_voice") || null;
-      } catch {}
-    }
-    return null;
-  });
+  const [selectedBrowserVoice, setSelectedBrowserVoiceState] = useState<string | null>(null);
   const browserVoiceRef = useRef<string | null>(selectedBrowserVoice);
 
-  const setTtsEngine = useCallback((engine: "edge" | "elevenlabs" | "vieneu" | "browser") => {
-    if (engine !== ttsEngineRef.current) {
-      try { sessionStorage.removeItem(ttsFallbackStorageKey); } catch {}
-      ttsFallbackConsentRef.current = null;
-      setTtsFallbackConsent(null);
-      setIsConfirmingTtsFallback(false);
-    }
+  const setTtsEngine = useCallback((engine: "edge" | "voxelle" | "vieneu" | "browser") => {
+    if (engine === ttsEngineRef.current) return;
+    try { sessionStorage.removeItem(ttsFallbackStorageKey); } catch {}
+    ttsFallbackConsentRef.current = null;
+    setTtsFallbackConsent(null);
+    setIsConfirmingTtsFallback(false);
     setTtsEngineState(engine);
     ttsEngineRef.current = engine;
     if (typeof window !== "undefined") {
-      try {
-        localStorage.setItem("preferred_tts_engine", engine);
-      } catch {}
       if (engine !== "browser" && window.speechSynthesis) {
         window.speechSynthesis.cancel();
       }
@@ -430,11 +411,6 @@ export function useRealtimeVoiceInterview({
   const setSelectedBrowserVoice = useCallback((voiceName: string | null) => {
     setSelectedBrowserVoiceState(voiceName);
     browserVoiceRef.current = voiceName;
-    if (typeof window !== "undefined" && voiceName) {
-      try {
-        localStorage.setItem("preferred_browser_voice", voiceName);
-      } catch {}
-    }
   }, []);
 
   const browserTtsPendingCountRef = useRef(0);
@@ -519,6 +495,7 @@ export function useRealtimeVoiceInterview({
       browserTtsPendingCountRef.current += 1;
 
       utterance.onstart = () => {
+        setVoiceStatus("tts:browser", "ready");
         revealSentence(clean, Math.max(1, clean.length / (12 * playbackSpeedRef.current)));
         setIsAudioPlaying(true);
         setAiState("speaking");
@@ -543,6 +520,7 @@ export function useRealtimeVoiceInterview({
 
       utterance.onerror = (event) => {
         if (event.error !== "canceled" && event.error !== "interrupted") {
+          setVoiceStatus("tts:browser", "error");
           setError("Giọng đọc dự phòng không phát được. Phần còn lại vẫn hiển thị bằng chữ.");
         }
         browserTtsPendingCountRef.current = Math.max(0, browserTtsPendingCountRef.current - 1);
@@ -562,6 +540,7 @@ export function useRealtimeVoiceInterview({
 
       window.speechSynthesis.speak(utterance);
     } catch (err) {
+      setVoiceStatus("tts:browser", "error");
       console.warn("Browser SpeechSynthesis error:", err);
       browserTtsPendingCountRef.current = Math.max(0, browserTtsPendingCountRef.current - 1);
       setError("Giọng đọc dự phòng không phát được. Phần còn lại vẫn hiển thị bằng chữ.");
@@ -935,7 +914,7 @@ export function useRealtimeVoiceInterview({
         );
         if (existingIdx !== -1) {
           const updated = [...prev];
-          updated[existingIdx] = { ...updated[existingIdx], text: clean };
+          updated[existingIdx] = { ...updated[existingIdx], text: clean, audioUrl: audioUrl ?? updated[existingIdx].audioUrl };
           return updated;
         }
         return [
@@ -1257,7 +1236,7 @@ export function useRealtimeVoiceInterview({
               kind: type === "session_end_proposed" ? "end" : "stage",
               proposalId: data.proposal_id,
               stageVersion: data.stage_version,
-              reason: data.reason === "overtime" ? "overtime" : "ready",
+              reason: data.reason === "candidate_welfare" ? "candidate_welfare" : data.reason === "overtime" ? "overtime" : "ready",
               remainingRequired: data.remaining_required || 0,
               currentStage: data.current_stage || "",
               nextStage: data.next_stage || "",
@@ -1284,6 +1263,7 @@ export function useRealtimeVoiceInterview({
               setCurrentQuestion(fullAiTextAccumulatorRef.current);
             }
           } else if (type === "tts_fallback") {
+            if (ttsEngineRef.current !== "browser") setVoiceStatus(`tts:${ttsEngineRef.current}`, "error");
             showTextDuringTtsFallbackRef.current = true;
             setShowTextDuringTtsFallback(true);
             setCurrentQuestion(fullAiTextAccumulatorRef.current || data.sentence || "");
@@ -1333,6 +1313,8 @@ export function useRealtimeVoiceInterview({
               return;
             }
             if (data.audio_data && playerRef.current) {
+              const engine = ttsEngineRef.current;
+              const isFallback = showTextDuringTtsFallbackRef.current;
               const context = playerRef.current.getAudioContext();
               if (context.state === "suspended") {
                 setAudioBlockedByAutoplay(true);
@@ -1344,10 +1326,13 @@ export function useRealtimeVoiceInterview({
               }
               const subtitle = subtitlesRef.current.get(data.sentence_index) || "";
               void playerRef.current.enqueueBase64(data.audio_data, (duration) => {
+                if (!isFallback) setVoiceStatus(`tts:${engine}`, "ready");
                 setIsAudioPlaying(true);
                 setAiState("speaking");
                 setCurrentSubtitle(subtitle);
                 if (subtitle) revealSentence(subtitle, duration);
+              }, () => {
+                if (!isFallback) setVoiceStatus(`tts:${engine}`, "error");
               });
               subtitlesRef.current.delete(data.sentence_index);
             }

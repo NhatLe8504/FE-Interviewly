@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { useQuestionPracticeSession } from "@/hooks/useQuestionPracticeSession";
 import { useDeliveryVoiceRecorder } from "@/hooks/useDeliveryVoiceRecorder";
+import { VietNoteChoice, VietNoteStatus } from "@/components/user-component/practice/VietNoteControls";
 import { useEvaluationPullQueue } from "@/hooks/useEvaluationPullQueue";
 import type { DeliveryMetrics } from "@/types/delivery";
 import { useUserSubscription } from "@/hooks/useUserSubscription";
@@ -62,6 +63,7 @@ export default function PracticeWorkspaceClient() {
   const [selectedOption, setSelectedOption] = useState<string | null>(null);
   const [isQuizChecked, setIsQuizChecked] = useState(false);
   const [writtenText, setWrittenText] = useState("");
+  const writtenAnswerRef = useRef<HTMLTextAreaElement>(null);
 
   // Voice recording state
   const [isRecording, setIsRecording] = useState(false);
@@ -82,6 +84,8 @@ export default function PracticeWorkspaceClient() {
   // Sync state when current question changes (render-phase sync)
   const [prevQId, setPrevQId] = useState<number | null>(session.currentQuestion?.question_id ?? null);
   const activeQuestionId = session.currentQuestion?.question_id ?? null;
+  const resetVoiceRecorder = voiceRecorder.reset;
+  useEffect(() => { resetVoiceRecorder(); }, [activeQuestionId, resetVoiceRecorder]);
   if (prevQId !== activeQuestionId) {
     setPrevQId(activeQuestionId);
     const savedAns = activeQuestionId ? session.answers[activeQuestionId] : null;
@@ -160,14 +164,18 @@ export default function PracticeWorkspaceClient() {
 
   const handleStopVoice = async () => {
     const voiceRes = await voiceRecorder.stopRecording();
+    if (!voiceRes.recordingSeconds) return;
+    setRecordedAudioUrl(voiceRes.audioUrl);
+    setRecordingSeconds(voiceRes.recordingSeconds);
     if (session.currentQuestion) {
       const qid = session.currentQuestion.question_id;
       session.saveAnswer(qid, {
         mode: "voice",
         selected_option_id: selectedOption,
         written_text: writtenText,
-        audio_url: voiceRes.audioUrl || voiceRecorder.recordedAudioUrl,
+        audio_url: voiceRes.audioUrl,
         audio_duration_seconds: voiceRes.recordingSeconds || voiceRecorder.recordingSeconds,
+        transcript: voiceRes.transcript,
         delivery_metrics: voiceRes.metrics,
         submitted_at: new Date().toISOString(),
       });
@@ -216,6 +224,7 @@ export default function PracticeWorkspaceClient() {
             question_id: qid,
             quiz_answer: selectedOption,
             text_answer: writtenText,
+            transcript: session.answers[qid]?.transcript || voiceRecorder.transcript,
             delivery_metrics: metrics,
             language: session.currentQuestion.language || "vi",
             is_quiz_correct: isCorrect,
@@ -271,7 +280,7 @@ export default function PracticeWorkspaceClient() {
   };
 
   const handleSubmitForEvaluation = async () => {
-    if (!session.currentQuestion) return;
+    if (!session.currentQuestion || isEvaluating || voiceRecorder.turnState === "finalizing") return;
     const qid = session.currentQuestion.question_id;
 
     // Determine quiz correctness
@@ -283,26 +292,43 @@ export default function PracticeWorkspaceClient() {
 
     setIsEvaluating(true);
     try {
-      const evalResult = await catalogApi.evaluateAnswer(qid, {
+      const stopped = voiceRecorder.isRecording ? await voiceRecorder.stopRecording() : null;
+      const transcript = (stopped?.transcript ?? voiceRecorder.transcript) || session.answers[qid]?.transcript;
+      const metrics = stopped?.metrics ?? voiceRecorder.deliveryMetrics ?? session.answers[qid]?.delivery_metrics;
+      const duration = stopped?.recordingSeconds ?? recordingSeconds;
+      const audioUrl = stopped?.audioUrl ?? recordedAudioUrl;
+      const evalResult = transcript ? await pullQueue.enqueueQuestionEvaluation({
+        question_id: qid,
+        question_text: session.currentQuestion.question_text,
+        quiz_answer: selectedOption,
+        text_answer: writtenText,
+        transcript,
+        delivery_metrics: metrics,
+        language: session.currentQuestion.language || "vi",
+        is_quiz_correct: isCorrect,
+        audio_duration_seconds: duration,
+      }) : await catalogApi.evaluateAnswer(qid, {
         type: "quiz",
         // Không gửi đáp án mẫu thay cho câu trả lời của ứng viên.
         answer_text: writtenText || "",
-        audio_duration_seconds: recordingSeconds,
+        audio_duration_seconds: duration,
         selected_option_id: selectedOption || undefined,
         is_quiz_correct: isCorrect,
         language: session.currentQuestion.language || "vi",
       });
 
       session.saveAnswer(qid, {
-        mode: "quiz",
+        mode: transcript ? "all" : "quiz",
         selected_option_id: selectedOption,
         written_text: writtenText,
-        audio_url: recordedAudioUrl,
-        audio_duration_seconds: recordingSeconds,
+        audio_url: audioUrl,
+        audio_duration_seconds: duration,
+        transcript,
+        delivery_metrics: metrics,
         submitted_at: new Date().toISOString(),
       });
 
-      session.saveEvaluation(qid, evalResult);
+      if (evalResult) session.saveEvaluation(qid, evalResult);
     } catch (err) {
       console.error("Evaluation failed:", err);
     } finally {
@@ -311,6 +337,7 @@ export default function PracticeWorkspaceClient() {
   };
 
   const handleResetCurrentQuestion = () => {
+    voiceRecorder.reset();
     setSelectedOption(null);
     setIsQuizChecked(false);
     setWrittenText("");
@@ -324,6 +351,16 @@ export default function PracticeWorkspaceClient() {
       delete copy[qid];
     }
   };
+  if (session.voiceStart.blocked) {
+    return (
+      <div className={styles.shell}>
+        <VietNoteStatus state={session.voiceStart.state}
+          onRetry={() => void session.voiceStart.retry()}
+          onType={session.voiceStart.proceed}
+          onSwitch={session.voiceStart.proceed} />
+      </div>
+    );
+  }
   if (session.isLoading) {
     return (
       <div className={styles.shell}>
@@ -813,6 +850,7 @@ export default function PracticeWorkspaceClient() {
 
           <textarea
             className={styles.textarea}
+            ref={writtenAnswerRef}
             value={writtenText}
             readOnly={isCurrentLocked}
             onChange={(e) => !isCurrentLocked && setWrittenText(e.target.value)}
@@ -869,11 +907,18 @@ export default function PracticeWorkspaceClient() {
                 : "Nhấn micro để bắt đầu phát biểu"}
             </div>
 
+            <VietNoteChoice language={q.language || "vi"} disabled={isCurrentLocked || voiceRecorder.isRecording || voiceRecorder.vietNoteState === "loading"} />
+            <VietNoteStatus state={voiceRecorder.vietNoteState} onRetry={handleStartVoice}
+              onType={() => { voiceRecorder.clearVietNote(); writtenAnswerRef.current?.focus(); }}
+              onSwitch={() => { voiceRecorder.clearVietNote(); void handleStartVoice(); }} />
+            {voiceRecorder.isRecording && (
+              <p className="my-2 text-sm">{[voiceRecorder.transcript, voiceRecorder.interimTranscript].filter(Boolean).join(" ")}</p>
+            )}
             <div style={{ display: "flex", gap: 12 }}>
               {!voiceRecorder.isRecording ? (
                 <button
                   type="button"
-                  disabled={isCurrentLocked}
+                  disabled={isCurrentLocked || voiceRecorder.vietNoteState === "loading" || voiceRecorder.turnState === "finalizing"}
                   onClick={handleStartVoice}
                   className={styles.recordBtn}
                   style={isCurrentLocked ? { opacity: 0.5, cursor: "not-allowed" } : {}}

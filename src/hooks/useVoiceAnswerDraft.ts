@@ -2,6 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getInterviewLanguage } from "@/lib/interviewLanguages";
+import { prepareVietNote, startVietNoteCapture, type VietNoteCapture } from "@/lib/speech/vietnote";
+import { usesVietNote } from "@/lib/speech/voicePreferences";
+import { setVoiceStatus } from "@/lib/speech/voiceStatus";
 
 export type VoiceDraftState = "idle" | "requesting" | "recording" | "processing" | "review";
 
@@ -30,7 +33,8 @@ interface VoiceDraftOptions {
   aiSpeechText?: string;
   onSpeechStart?: () => void;
   language: string;
-  onSubmit: (text: string, durationSeconds: number, audioBlob?: Blob | null) => boolean;
+  onVietNoteError?: () => void;
+  onSubmit: (text: string, durationSeconds: number, audioBlob: Blob | null, localOnly: boolean) => boolean;
 }
 
 const AUTO_SEND_SILENCE_MS = 3000;
@@ -75,6 +79,8 @@ export function useVoiceAnswerDraft(options: VoiceDraftOptions) {
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recognitionRef = useRef<VoiceRecognition | null>(null);
+  const vietNoteRef = useRef<VietNoteCapture | null>(null);
+  const localOnlyRef = useRef(false);
   const contextRef = useRef<AudioContext | null>(null);
   const frameRef = useRef<number | null>(null);
   const audioUrlRef = useRef<string | null>(null);
@@ -89,6 +95,8 @@ export function useVoiceAnswerDraft(options: VoiceDraftOptions) {
   }, []);
 
   const releaseAudio = useCallback(() => {
+    vietNoteRef.current?.abort();
+    vietNoteRef.current = null;
     if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
     frameRef.current = null;
     streamRef.current?.getTracks().forEach((track) => track.stop());
@@ -155,7 +163,7 @@ export function useVoiceAnswerDraft(options: VoiceDraftOptions) {
       setError("Chưa nhận diện được lời nói. Bạn có thể nhập lại nội dung hoặc thu âm lại.");
       return;
     }
-    if (!optionsRef.current.canRecord || !optionsRef.current.onSubmit(answer, durationRef.current, audioBlobRef.current)) {
+    if (!optionsRef.current.canRecord || !optionsRef.current.onSubmit(answer, durationRef.current, audioBlobRef.current, localOnlyRef.current)) {
       setError("Chưa thể gửi lúc này. Bản thu vẫn được giữ lại; hãy đợi AI sẵn sàng hoặc kết nối lại.");
       return;
     }
@@ -170,17 +178,23 @@ export function useVoiceAnswerDraft(options: VoiceDraftOptions) {
       webkitSpeechRecognition?: new () => VoiceRecognition;
     };
     const Recognition = browser.SpeechRecognition || browser.webkitSpeechRecognition;
-    if (!Recognition || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+    const localOnly = usesVietNote(current.language);
+    if ((!localOnly && !Recognition) || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setVoiceStatus(localOnly ? "stt:vietnote_local" : "stt:browser_speech", "unavailable");
       setSttSupported(false);
+      if (localOnly) current.onVietNoteError?.();
       setError("Trình duyệt chưa hỗ trợ thu âm và nhận diện giọng nói. Hãy chuyển sang nhập văn bản.");
       return;
     }
+    setSttSupported(true);
     const captureId = ++captureIdRef.current;
     interruptedRef.current = false;
     pendingSubmissionRef.current = false;
     updateState("requesting");
     setError(null);
     try {
+      if (localOnly) await prepareVietNote();
+      if (captureId !== captureIdRef.current) return;
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
@@ -210,25 +224,15 @@ export function useVoiceAnswerDraft(options: VoiceDraftOptions) {
       recorder.ondataavailable = (event) => {
         if (event.data.size > 0) chunks.push(event.data);
       };
-      const recognition = new Recognition();
+      const recognition = !localOnly && Recognition ? new Recognition() : null;
       recognitionRef.current = recognition;
-      recognition.continuous = true;
-      recognition.interimResults = true;
-      recognition.lang = getInterviewLanguage(current.language).speechLocale;
       const startedAt = Date.now();
       let lastVoiceAt = startedAt;
       let hasVoice = false;
       let lastMeterAt = 0;
       let recognitionRunning = false;
-      recognition.onresult = (event) => {
+      const updateTranscript = (finalText: string, interimText: string, replace = false) => {
         if (captureId !== captureIdRef.current) return;
-        let finalText = "";
-        let interimText = "";
-        for (let index = event.resultIndex; index < event.results.length; index += 1) {
-          const result = event.results[index];
-          if (result.isFinal) finalText += `${result[0].transcript} `;
-          else interimText += `${result[0].transcript} `;
-        }
         if (optionsRef.current.autoListen && !interruptedRef.current) {
           const candidate = (finalText || interimText).toLowerCase().replace(/[.,!?;:]/g, "").trim();
           const aiSpeech = recentAiSpeechRef.current.toLowerCase().replace(/[.,!?;:]/g, "").replace(/\s+/g, " ");
@@ -239,35 +243,66 @@ export function useVoiceAnswerDraft(options: VoiceDraftOptions) {
             optionsRef.current.onSpeechStart?.();
           }
         }
-        transcriptRef.current = [transcriptRef.current, finalText.trim()].filter(Boolean).join(" ");
+        transcriptRef.current = [replace ? "" : transcriptRef.current, finalText.trim()].filter(Boolean).join(" ");
         interimRef.current = interimText.trim();
         setTranscript(transcriptRef.current);
         setInterimTranscript(interimRef.current);
-        lastVoiceAt = Date.now();
-        hasVoice = true;
-      };
-      recognition.onerror = (event) => {
-        if (captureId !== captureIdRef.current || event.error === "no-speech" || event.error === "aborted") return;
-        setError(event.error === "not-allowed" || event.error === "service-not-allowed"
-          ? "Quyền nhận diện giọng nói bị từ chối. Bản thu vẫn có thể nghe lại và nhập nội dung trước khi gửi."
-          : "Nhận diện giọng nói bị gián đoạn. Hãy kiểm tra bản chép lời trước khi gửi.");
-        void stopRef.current(false);
-      };
-      recognition.onend = () => {
-        recognitionRunning = false;
-        if (recognitionEndedRef.current) {
-          recognitionEndedRef.current();
-          recognitionEndedRef.current = null;
-        } else if (captureId === captureIdRef.current && stateRef.current === "recording") {
-          try {
-            recognition.start();
-            recognitionRunning = true;
-          } catch {
-            setError("Nhận diện đã dừng. Hãy kết thúc bản thu và kiểm tra nội dung trước khi gửi.");
-            void stopRef.current(false);
-          }
+        if (finalText || interimText) {
+          lastVoiceAt = Date.now();
+          hasVoice = true;
         }
       };
+      if (recognition) {
+        recognition.continuous = true;
+        recognition.interimResults = true;
+        recognition.lang = getInterviewLanguage(current.language).speechLocale;
+        recognition.onresult = (event) => {
+          if (captureId !== captureIdRef.current) return;
+          setVoiceStatus("stt:browser_speech", "ready");
+          let finalText = "";
+          let interimText = "";
+          for (let index = event.resultIndex; index < event.results.length; index += 1) {
+            const result = event.results[index];
+            if (result.isFinal) finalText += `${result[0].transcript} `;
+            else interimText += `${result[0].transcript} `;
+          }
+          updateTranscript(finalText, interimText);
+        };
+        recognition.onerror = (event) => {
+          if (captureId !== captureIdRef.current || event.error === "no-speech" || event.error === "aborted") return;
+          setVoiceStatus("stt:browser_speech", "error");
+          setError(event.error === "not-allowed" || event.error === "service-not-allowed"
+            ? "Quyền nhận diện giọng nói bị từ chối. Bản thu vẫn có thể nghe lại và nhập nội dung trước khi gửi."
+            : "Nhận diện giọng nói bị gián đoạn. Hãy kiểm tra bản chép lời trước khi gửi.");
+          void stopRef.current(false);
+        };
+        recognition.onend = () => {
+          recognitionRunning = false;
+          if (recognitionEndedRef.current) {
+            recognitionEndedRef.current();
+            recognitionEndedRef.current = null;
+          } else if (captureId === captureIdRef.current && stateRef.current === "recording") {
+            try {
+              recognition.start();
+              recognitionRunning = true;
+            } catch {
+              setError("Nhận diện đã dừng. Hãy kết thúc bản thu và kiểm tra nội dung trước khi gửi.");
+              void stopRef.current(false);
+            }
+          }
+        };
+      }
+      if (localOnly) {
+        const capture = await startVietNoteCapture(stream, (final, partial) => updateTranscript(final, partial, true), () => {
+          current.onVietNoteError?.();
+          void stopRef.current(false);
+        });
+        if (captureId !== captureIdRef.current) {
+          capture.abort();
+          return;
+        }
+        vietNoteRef.current = capture;
+      }
       stopRef.current = async (submitAfterStop = true) => {
         if (stateRef.current !== "recording" || captureId !== captureIdRef.current) return;
         updateState("processing");
@@ -283,8 +318,16 @@ export function useVoiceAnswerDraft(options: VoiceDraftOptions) {
           if (recorder.state === "inactive") resolve(new Blob(chunks, { type: recorder.mimeType }));
           else recorder.stop();
         });
-        const textReady = new Promise<void>((resolve) => {
-          if (!recognitionRunning) { resolve(); return; }
+        const textReady = vietNoteRef.current ? vietNoteRef.current.finish().then((final) => {
+          if (captureId !== captureIdRef.current) return;
+          transcriptRef.current = final;
+          interimRef.current = "";
+        }).catch(() => {
+          if (captureId !== captureIdRef.current) return;
+          submitAfterStop = false;
+          current.onVietNoteError?.();
+        }) : new Promise<void>((resolve) => {
+          if (!recognition || !recognitionRunning) { resolve(); return; }
           const timeout = setTimeout(() => {
             recognitionEndedRef.current = null;
             recognition.onend = null;
@@ -296,9 +339,11 @@ export function useVoiceAnswerDraft(options: VoiceDraftOptions) {
         });
         const [blob] = await Promise.all([audioReady, textReady]);
         if (captureId !== captureIdRef.current) return;
-        recognition.onresult = null;
-        recognition.onerror = null;
-        recognition.onend = null;
+        if (recognition) {
+          recognition.onresult = null;
+          recognition.onerror = null;
+          recognition.onend = null;
+        }
         recognitionRef.current = null;
         releaseAudio();
         clearAudioUrl();
@@ -316,16 +361,17 @@ export function useVoiceAnswerDraft(options: VoiceDraftOptions) {
         updateState("review");
         if (submitAfterStop && optionsRef.current.enabled && answer) {
           if (!optionsRef.current.canRecord) pendingSubmissionRef.current = true;
-          else if (optionsRef.current.onSubmit(answer, duration, blob)) discard();
+          else if (optionsRef.current.onSubmit(answer, duration, blob, localOnly)) discard();
           else setError("Không gửi được câu trả lời. Bản thu được giữ lại để bạn gửi lại.");
         } else if (!answer) {
           setError("Chưa nhận diện được lời nói. Nghe lại bản thu rồi nhập nội dung, hoặc thu âm lại.");
         }
       };
-      recognition.start();
-      recognitionRunning = true;
+      recognition?.start();
+      recognitionRunning = Boolean(recognition);
       recorder.start(250);
       clearAudioUrl();
+      localOnlyRef.current = localOnly;
       transcriptRef.current = "";
       interimRef.current = "";
       setTranscript("");
@@ -364,6 +410,8 @@ export function useVoiceAnswerDraft(options: VoiceDraftOptions) {
       recognitionRef.current = null;
       releaseAudio();
       const denied = cause instanceof DOMException && cause.name === "NotAllowedError";
+      if (!localOnly || denied) setVoiceStatus(localOnly ? "stt:vietnote_local" : "stt:browser_speech", "error");
+      if (localOnly) current.onVietNoteError?.();
       setError(denied ? "Micro bị từ chối. Hãy cấp quyền micro hoặc chuyển sang nhập văn bản." : "Không thể bắt đầu thu âm. Kiểm tra micro và thử lại.");
       updateState(audioUrlRef.current ? "review" : "idle");
     }

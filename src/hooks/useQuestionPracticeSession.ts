@@ -9,6 +9,7 @@ import type {
   AIEvaluationResult,
 } from "@/types/catalog";
 import type { DeliveryMetrics } from "@/types/delivery";
+import { useInitialVietNote } from "./useVietNotePreparation";
 
 export interface UserPracticeAnswer {
   mode: "quiz" | "text" | "voice" | "all";
@@ -16,6 +17,7 @@ export interface UserPracticeAnswer {
   written_text?: string;
   audio_url?: string | null;
   audio_duration_seconds?: number;
+  transcript?: string;
   delivery_metrics?: DeliveryMetrics | null;
   submitted_at?: string;
 }
@@ -53,19 +55,6 @@ export function useQuestionPracticeSession() {
   // Timer
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
-
-  useEffect(() => {
-    if (!isFinished && questions.length > 0) {
-      timerRef.current = setInterval(() => {
-        setElapsedSeconds((prev) => prev + 1);
-      }, 1000);
-    } else if (timerRef.current) {
-      clearInterval(timerRef.current);
-    }
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-    };
-  }, [isFinished, questions.length]);
 
   // Load session questions based on URL query (?q=... or ?set=...)
   useEffect(() => {
@@ -194,6 +183,12 @@ export function useQuestionPracticeSession() {
     }
     return questions[currentIndex];
   }, [questions, currentIndex]);
+  const voiceStart = useInitialVietNote(currentQuestion ? currentQuestion.language || "vi" : undefined, !isFinished);
+  useEffect(() => {
+    if (voiceStart.blocked || isFinished || questions.length === 0) return;
+    timerRef.current = setInterval(() => setElapsedSeconds((prev) => prev + 1), 1000);
+    return () => { if (timerRef.current) clearInterval(timerRef.current); };
+  }, [isFinished, questions.length, voiceStart.blocked]);
 
   const goToIndex = useCallback((index: number) => {
     if (index >= 0 && index < questions.length) {
@@ -342,6 +337,7 @@ export function useQuestionPracticeSession() {
     currentAnswer: currentQuestion ? answers[currentQuestion.question_id] || null : null,
     currentEvaluation: currentQuestion ? evaluations[currentQuestion.question_id] || null : null,
     elapsedSeconds,
+    voiceStart,
     isLoading,
     isFinished,
     skippedCount,

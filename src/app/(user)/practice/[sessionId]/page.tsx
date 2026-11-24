@@ -1,5 +1,13 @@
 "use client";
 
+import { getVoicePreferences, isSttEngine, setPreferredStt, setPreferredTts, usesVietNote, useVoicePreferences } from "@/lib/speech/voicePreferences";
+import { releasePreparedVietNote, VIETNOTE } from "@/lib/speech/vietnote";
+import { useVietNotePreparation } from "@/hooks/useVietNotePreparation";
+import { VietNoteStatus } from "@/components/user-component/practice/VietNoteControls";
+import { SpeechSettingsStatus } from "@/components/user-component/practice/SpeechSettingsStatus";
+import { inferBrowserVoiceGender } from "@/lib/speech/browserVoiceGender";
+import { setVoiceStatus } from "@/lib/speech/voiceStatus";
+
 import { use, useEffect, useState, useMemo, useCallback, useRef, KeyboardEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -31,7 +39,6 @@ import { useVoiceAnswerDraft } from "@/hooks/useVoiceAnswerDraft";
 import type { StageConfigIn } from "@/types/interview";
 import { ChromaVideoCanvas } from "./components/ChromaVideoCanvas";
 import { AudioWaveformVisualizer } from "./components/AudioWaveformVisualizer";
-import { StarGuidanceDrawer } from "./components/StarGuidanceDrawer";
 import { SimpleUserSelect } from "@/components/user-component/common";
 import { voiceApi, type VoiceOptionsResponse } from "@/services/voiceApi";
 import { getStoredToken } from "@/services/apiClient";
@@ -69,11 +76,7 @@ interface SessionMetaStored {
   company_logo_url?: string | null;
 }
 
-const PREFERRED_VOICE_STORAGE_KEY = "interviewly_preferred_voice";
 const PREFERRED_PITCH_STORAGE_KEY = "interviewly_preferred_pitch";
-const getLangPreferredVoiceKey = (lang: string) => `interviewly_preferred_voice_${lang}`;
-const getLangPreferredTtsEngineKey = (lang: string) => `interviewly_preferred_tts_engine_${lang}`;
-const getLangPreferredBrowserVoiceKey = (lang: string) => `interviewly_preferred_browser_voice_${lang}`;
 
 const LANGUAGE_DEFAULT_VOICES: Record<string, string> = {
   vi: "vi-VN-HoaiMyNeural",
@@ -107,30 +110,43 @@ export default function InterviewRoomPage({
   const [language, setLanguage] = useState<InterviewLanguage>("vi");
   const [typedText, setTypedText] = useState("");
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [isStarOpen, setIsStarOpen] = useState(false);
 
   // Voice & STT Tiering states
-  const [voiceOptions, setVoiceOptions] = useState<VoiceOptionsResponse | null>(null);
+  const [voiceCatalog, setVoiceCatalog] = useState<{ language: string; options: VoiceOptionsResponse | null }>();
+  const voiceOptions = voiceCatalog?.language === language ? voiceCatalog.options : null;
   const [voiceConfigReady, setVoiceConfigReady] = useState(false);
   const [hasPlayedOpeningAudio, setHasPlayedOpeningAudio] = useState(false);
   const [selectedVoice, setSelectedVoice] = useState<string>("vi-VN-HoaiMyNeural");
   const [selectedPitch, setSelectedPitch] = useState<number>(0);
   const [selectedPlaybackSpeed, setSelectedPlaybackSpeed] = useState(DEFAULT_INTERVIEW_PLAYBACK_SPEED);
-  const [selectedSttEngine, setSelectedSttEngine] = useState<string>(() => {
-    if (typeof window !== "undefined") {
-      try {
-        const saved = localStorage.getItem("preferred_stt_engine");
-        if (saved) return saved;
-      } catch {}
+  const preferences = useVoicePreferences();
+  const selectedSttEngine = preferences.stt === VIETNOTE && language !== "vi" ? preferences.previousStt : preferences.stt;
+  const preferredTts = preferences.tts[language];
+  const { state: vietNoteState, prepare: prepareVietNote, clear: clearVietNote, fail: failVietNote } = useVietNotePreparation();
+  const [initialVoiceReady, setInitialVoiceReady] = useState(false);
+  const needsVietNoteAtStart = currentMode === "voice" && usesVietNote(language, preferences.stt);
+  useEffect(() => {
+    if (!isClientMounted || initialVoiceReady) return;
+    if (!needsVietNoteAtStart) {
+      setInitialVoiceReady(true);
+      return;
     }
-    return "whisper_pro";
-  });
+    let active = true;
+    void prepareVietNote().then((ready) => { if (active && ready) setInitialVoiceReady(true); });
+    return () => { active = false; };
+  }, [isClientMounted, initialVoiceReady, needsVietNoteAtStart, prepareVietNote]);
+  useEffect(() => () => releasePreparedVietNote(), []);
 
   // Audio replay
   const [playingAudioKey, setPlayingAudioKey] = useState<string | null>(null);
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
   const activeAiReplayRef = useRef(false);
   const activeBlobUrlRef = useRef<string | null>(null);
+  const localTurnAudioUrls = useRef(new Set<string>());
+  useEffect(() => {
+    const urls = localTurnAudioUrls.current;
+    return () => { for (const url of urls) URL.revokeObjectURL(url); urls.clear(); };
+  }, [sessionId]);
 
   // Auto-scroll ref (mot thanh cuon chung cho ca khung chat)
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
@@ -172,10 +188,7 @@ export default function InterviewRoomPage({
       // Khôi phục giọng đã cache nếu trong session_metadata chưa có
       if (!targetVoice) {
         try {
-          targetVoice =
-            localStorage.getItem(getLangPreferredVoiceKey(targetLang)) ||
-            localStorage.getItem(PREFERRED_VOICE_STORAGE_KEY) ||
-            null;
+          targetVoice = getVoicePreferences().tts[targetLang]?.voice ?? null;
         } catch {}
       }
       if (targetVoice) setSelectedVoice(targetVoice);
@@ -214,7 +227,11 @@ export default function InterviewRoomPage({
     level.toLowerCase().includes("staff") ||
     level.toLowerCase().includes("architect");
 
-  const persona = isLeadLevel
+  const browserVoiceName = preferredTts?.browserVoice ?? browserVoices[0]?.name;
+  const browserGender = preferredTts?.browserVoiceGender ?? inferBrowserVoiceGender(browserVoiceName);
+  const serverGender = voiceOptions?.voices.find((voice) => voice.id === selectedVoice)?.gender;
+  const gender = !preferredTts?.engine || preferredTts.engine === "browser" ? browserGender : serverGender;
+  const persona = (gender === "male" || (gender !== "female" && isLeadLevel))
     ? {
         name: "Marcus Chen",
         title: `${roleName} • Lead Panelist`,
@@ -289,7 +306,7 @@ export default function InterviewRoomPage({
     setSelectedBrowserVoice,
   } = useRealtimeVoiceInterview({
     sessionId,
-    enabled: isClientMounted && voiceConfigReady,
+    enabled: isClientMounted && voiceConfigReady && initialVoiceReady,
     roleName,
     level,
     language,
@@ -350,84 +367,47 @@ export default function InterviewRoomPage({
     };
   }, [language, selectedBrowserVoice, setSelectedBrowserVoice]);
 
-  // Fetch Voice & STT Options (tự động lọc theo ngôn ngữ & khôi phục giọng ưu tiên đã cache)
   useEffect(() => {
     if (!isClientMounted) return;
     let isSubscribed = true;
     voiceApi.getVoiceOptions(language, AbortSignal.timeout(5000))
       .catch((error) => {
-        if (meta.preloadedVoiceOptions) return meta.preloadedVoiceOptions;
+        if (meta.language === language && meta.preloadedVoiceOptions) return meta.preloadedVoiceOptions;
         throw error;
-      })
-      .then((res) => {
-        if (!isSubscribed) return;
-        setVoiceOptions(res);
-
-        // 1. Khôi phục TTS engine ưu tiên của ngôn ngữ này
-        let preferredEngine: "edge" | "elevenlabs" | "vieneu" | "browser" = "browser";
-        try {
-          const savedEngine = localStorage.getItem(getLangPreferredTtsEngineKey(language));
-          if (savedEngine === "browser" || savedEngine === "elevenlabs" || savedEngine === "edge" || savedEngine === "vieneu") {
-            preferredEngine = savedEngine;
-          }
-        } catch {}
-        if (preferredEngine === "vieneu" && !res.voices.some((v) => v.provider === "vieneu")) {
-          preferredEngine = "edge";
-        }
-        setTtsEngine(preferredEngine);
-
-        // 2. Khôi phục Browser voice ưu tiên nếu có
-        try {
-          const savedBrowserVoice = localStorage.getItem(getLangPreferredBrowserVoiceKey(language));
-          if (savedBrowserVoice) {
-            setSelectedBrowserVoice(savedBrowserVoice);
-          }
-        } catch {}
-
-        // 3. Khôi phục giọng ưu tiên từ localStorage theo ngôn ngữ hoặc toàn cục
-        let preferred: string | null = null;
-        try {
-          preferred =
-            localStorage.getItem(getLangPreferredVoiceKey(language)) ||
-            localStorage.getItem(PREFERRED_VOICE_STORAGE_KEY) ||
-            null;
-        } catch {}
-
-        const candidateId = meta.voice || preferred;
-        const matchingVoice = res.voices.find((v) =>
-          v.id === candidateId && !v.is_locked &&
-          (preferredEngine === "browser" || v.provider === preferredEngine)
-        );
-
-        if (matchingVoice) {
-          setSelectedVoice(matchingVoice.id);
-          changeVoice(matchingVoice.id);
-        } else {
-          // Fallback to default unlocked voice matching provider or default
-          const candidateProvider = preferredEngine === "vieneu" ||
-            (preferredEngine === "elevenlabs" && res.is_premium_user) ? preferredEngine : "edge";
-          const def =
-            res.voices.find((v) => v.provider === candidateProvider && v.is_default && !v.is_locked) ||
-            res.voices.find((v) => v.provider === candidateProvider && !v.is_locked) ||
-            res.voices.find((v) => v.is_default && !v.is_locked) ||
-            res.voices.find((v) => !v.is_locked) ||
-            res.voices[0];
-          if (def) {
-            setSelectedVoice(def.id);
-            changeVoice(def.id);
-          }
-        }
       })
       .catch((err) => {
         console.warn("Failed to load voice options:", err);
+        return null;
       })
-      .finally(() => {
-        if (isSubscribed) setVoiceConfigReady(true);
+      .then((options) => {
+        if (isSubscribed) setVoiceCatalog({ language, options });
       });
     return () => {
       isSubscribed = false;
     };
-  }, [isClientMounted, language, meta.voice, meta.preloadedVoiceOptions, changeVoice, setTtsEngine, setSelectedBrowserVoice]);
+  }, [isClientMounted, language, meta.language, meta.preloadedVoiceOptions]);
+
+  useEffect(() => {
+    if (voiceCatalog?.language !== language) return;
+    const voices = voiceCatalog.options?.voices.filter((voice) => !voice.is_locked) ?? [];
+    const preference = preferredTts?.engine || "browser";
+    const available = preference === "browser" || preference === "edge" || voices.some((voice) => voice.provider === preference);
+    const engine = available ? preference : "edge";
+    const provider = engine === "browser" ? "edge" : engine;
+    const candidateId = preferredTts?.voice || meta.voice;
+    const candidate = voices.find((voice) => voice.id === candidateId && (voice.provider === provider || engine === "browser"))
+      || voices.find((voice) => voice.provider === provider && voice.is_default)
+      || voices.find((voice) => voice.provider === provider)
+      || voices.find((voice) => voice.is_default)
+      || voices[0];
+    setTtsEngine(engine);
+    setSelectedBrowserVoice(preferredTts?.browserVoice ?? browserVoices[0]?.name ?? null);
+    if (candidate && candidate.id !== selectedVoice) {
+      setSelectedVoice(candidate.id);
+      changeVoice(candidate.id);
+    }
+    setVoiceConfigReady(true);
+  }, [voiceCatalog, language, preferredTts, meta.voice, browserVoices, selectedVoice, changeVoice, setTtsEngine, setSelectedBrowserVoice]);
 
   // Adjust opening audio state during render
   if (isAudioPlaying && !hasPlayedOpeningAudio) {
@@ -440,7 +420,7 @@ export default function InterviewRoomPage({
 
   // Candidate Voice Answer Submission with Audio Cache upload
   const handleVoiceSubmit = useCallback(
-    (text: string, durationSeconds: number, audioBlob?: Blob | null) => {
+    (text: string, durationSeconds: number, audioBlob: Blob | null, localOnly: boolean) => {
       const localAudioUrl = audioBlob ? URL.createObjectURL(audioBlob) : null;
       const curTurn = turnId;
 
@@ -450,7 +430,8 @@ export default function InterviewRoomPage({
         return false;
       }
 
-      if (audioBlob) {
+      if (localOnly && localAudioUrl) localTurnAudioUrls.current.add(localAudioUrl);
+      if (audioBlob && !localOnly) {
         voiceApi
           .uploadUserTurnAudio(sessionId, curTurn, audioBlob)
           .then((res) => {
@@ -476,8 +457,15 @@ export default function InterviewRoomPage({
     aiSpeechText: `${currentQuestion} ${currentSubtitle} ${spokenText}`,
     onSpeechStart: interruptAi,
     language,
+    onVietNoteError: failVietNote,
     onSubmit: handleVoiceSubmit,
   });
+  const retryVietNote = async () => {
+    if (initialVoiceReady) voiceDraft.cancelRecording();
+    if (!(await prepareVietNote())) return;
+    if (!initialVoiceReady) setInitialVoiceReady(true);
+    else if (!bargeInEnabled) void voiceDraft.startRecording();
+  };
   const voiceDraftHasSpeech = Boolean(voiceDraft.transcript.trim() || voiceDraft.interimTranscript.trim());
   const isVoiceDraftBusy = ["processing", "review"].includes(voiceDraft.state) ||
     (voiceDraft.state === "recording" && voiceDraftHasSpeech);
@@ -490,7 +478,7 @@ export default function InterviewRoomPage({
     if (target?.is_locked) {
       toast({
         title: "Tính năng dành riêng cho gói Pro",
-        description: target.lock_reason || "Giọng đọc ElevenLabs Studio Pro yêu cầu gói Pro.",
+        description: target.lock_reason || "Giọng đọc Studio AI Pro yêu cầu gói Pro.",
         variant: "warning",
       });
       return;
@@ -499,14 +487,11 @@ export default function InterviewRoomPage({
     setSelectedVoice(newVoiceId);
     changeVoice(newVoiceId);
 
-    // Lưu vào cache vĩnh viễn theo ngôn ngữ
-    try {
-      localStorage.setItem(PREFERRED_VOICE_STORAGE_KEY, newVoiceId);
-      localStorage.setItem(getLangPreferredVoiceKey(language), newVoiceId);
-      if (target?.provider === "elevenlabs" || target?.provider === "edge" || target?.provider === "vieneu") {
-        localStorage.setItem(getLangPreferredTtsEngineKey(language), target.provider);
-      }
-    } catch {}
+    const provider = target?.provider;
+    setPreferredTts(language, {
+      voice: newVoiceId,
+      ...(provider === "voxelle" || provider === "edge" || provider === "vieneu" ? { engine: provider } : {}),
+    });
 
     const updated = { ...meta, voice: newVoiceId };
     setMeta(updated);
@@ -515,59 +500,25 @@ export default function InterviewRoomPage({
     } catch {}
   };
 
-  const handleTtsEngineChange = (engine: "edge" | "elevenlabs" | "vieneu" | "browser") => {
-    if (engine === "elevenlabs" && !voiceOptions?.is_premium_user) {
+  const handleTtsEngineChange = (engine: "edge" | "voxelle" | "vieneu" | "browser") => {
+    if (engine === "voxelle" && !voiceOptions?.is_premium_user) {
       toast({
         title: "Tính năng dành riêng cho gói Pro",
-        description: "Giọng đọc ElevenLabs AI chuẩn studio yêu cầu tài khoản Pro để mở khóa.",
+        description: "Giọng đọc Studio AI Pro yêu cầu tài khoản Pro để mở khóa.",
         variant: "warning",
       });
+      return;
     }
     if (engine === "vieneu" && !voiceOptions?.voices.some((v) => v.provider === "vieneu")) {
       toast.error("VieNeu chưa được cấu hình trên máy chủ.");
       return;
     }
 
-    setTtsEngine(engine);
-    try {
-      localStorage.setItem(getLangPreferredTtsEngineKey(language), engine);
-    } catch {}
-
-    if (engine === "browser") {
-      const cachedBVoice = localStorage.getItem(getLangPreferredBrowserVoiceKey(language));
-      if (cachedBVoice) {
-        setSelectedBrowserVoice(cachedBVoice);
-      } else if (browserVoices.length > 0) {
-        setSelectedBrowserVoice(browserVoices[0].name);
-      }
-    } else if (engine === "elevenlabs") {
-      const elevenVoice = voiceOptions?.voices.find((v) => v.provider === "elevenlabs");
-      if (elevenVoice && (!selectedVoice.startsWith("elevenlabs") || !voiceOptions?.is_premium_user)) {
-        if (!elevenVoice.is_locked) {
-          handleVoiceChange(elevenVoice.id);
-        }
-      }
-    } else if (engine === "vieneu") {
-      const vieneuVoice = voiceOptions?.voices.find((v) => v.provider === "vieneu" && !v.is_locked);
-      if (vieneuVoice && !selectedVoice.startsWith("vieneu:")) {
-        handleVoiceChange(vieneuVoice.id);
-      }
-    } else if (engine === "edge") {
-      const edgeVoice = voiceOptions?.voices.find(
-        (v) => v.provider === "edge" && (v.language === language || v.language === "multi")
-      );
-      if (edgeVoice && (selectedVoice.startsWith("elevenlabs") || selectedVoice.startsWith("vieneu:"))) {
-        handleVoiceChange(edgeVoice.id);
-      }
-    }
+    setPreferredTts(language, { engine });
   };
 
   const handleBrowserVoiceChange = (voiceName: string) => {
-    setSelectedBrowserVoice(voiceName);
-    try {
-      localStorage.setItem(getLangPreferredBrowserVoiceKey(language), voiceName);
-      localStorage.setItem(getLangPreferredTtsEngineKey(language), "browser");
-    } catch {}
+    setPreferredTts(language, { engine: "browser", browserVoice: voiceName, browserVoiceGender: undefined });
   };
 
   const handlePitchChange = (pitchVal: number) => {
@@ -604,10 +555,10 @@ export default function InterviewRoomPage({
       });
       return;
     }
-    setSelectedSttEngine(newEngineId);
-    try {
-      localStorage.setItem("preferred_stt_engine", newEngineId);
-    } catch {}
+    if (isSttEngine(newEngineId)) {
+      clearVietNote();
+      setPreferredStt(newEngineId);
+    }
   };
 
 function changeInterviewLanguage(code: string) {
@@ -618,10 +569,7 @@ function changeInterviewLanguage(code: string) {
     setMeta(updated);
 
     // Khôi phục giọng ưu tiên cho ngôn ngữ mới nếu đã từng chọn
-    let cachedNewVoice = "";
-    try {
-      cachedNewVoice = localStorage.getItem(getLangPreferredVoiceKey(selected.code)) || "";
-    } catch {}
+    const cachedNewVoice = getVoicePreferences().tts[selected.code]?.voice;
 
     const curVoiceObj = voiceOptions?.voices.find((v) => v.id === selectedVoice);
     const isCurVoiceMultilingual = curVoiceObj?.language === "multi";
@@ -679,6 +627,7 @@ function changeInterviewLanguage(code: string) {
 // Audio Replay Player Toggle (chuẩn hóa URL blob, relative và origin để phát lại mượt mà)
   const togglePlayAudio = async (key: string, rawUrl: string, aiVoice = false) => {
     if (!rawUrl) return;
+    const previewStatus = key === "voice-pitch-preview" && ttsEngine !== "browser" ? `tts:${ttsEngine}` as const : null;
     if (playingAudioKey === key) {
       if (audioPlayerRef.current) {
         audioPlayerRef.current.pause();
@@ -716,6 +665,7 @@ function changeInterviewLanguage(code: string) {
 
         const res = await fetch(fetchUrl, { headers });
         if (!res.ok) {
+          if (previewStatus) setVoiceStatus(previewStatus, res.status === 403 ? "locked" : "error");
           if (res.status === 404) {
             toast.error("File ghi âm không tồn tại hoặc đã hết hạn lưu trữ.");
           } else if (res.status === 401 || res.status === 403) {
@@ -749,14 +699,19 @@ function changeInterviewLanguage(code: string) {
 
       audio.onended = cleanupCurrentAudio;
       audio.onerror = (e) => {
+        if (previewStatus) setVoiceStatus(previewStatus, "error");
         console.warn("Audio playback error on url:", rawUrl, e);
         cleanupCurrentAudio();
       };
-      audio.play().catch((err) => {
+      audio.play().then(() => {
+        if (previewStatus) setVoiceStatus(previewStatus, "ready");
+      }).catch((err) => {
+        if (previewStatus) setVoiceStatus(previewStatus, "error");
         console.warn("audio.play() failed:", err);
         cleanupCurrentAudio();
       });
     } catch (err) {
+      if (previewStatus) setVoiceStatus(previewStatus, "error");
       console.warn("Failed to initialize Audio element:", err);
       setPlayingAudioKey(null);
       if (activeBlobUrlRef.current) {
@@ -1017,12 +972,25 @@ function changeInterviewLanguage(code: string) {
               aria-valuemax={interviewProgress?.total || 1}>
               <span style={{ width: `${progressPercent}%` }} />
             </div>
-            {(!isConnected || connectionError) && <span className={styles.flowNotice} role={connectionError ? "alert" : "status"}>
+            {initialVoiceReady && (!isConnected || connectionError) && <span className={styles.flowNotice} role={connectionError ? "alert" : "status"}>
               {connectionError || "Đang kết nối lại — đồng hồ tạm dừng, tiến độ được lưu."}
             </span>}
           </div>
 
-          {!hasPlayedOpeningAudio && !isCompleted &&
+          <VietNoteStatus state={vietNoteState === "idle" && needsVietNoteAtStart && voiceDraft.state === "requesting" ? "loading" : vietNoteState}
+            onRetry={() => void retryVietNote()}
+            onType={() => {
+              if (voiceDraft.transcript) setTypedText(voiceDraft.transcript);
+              clearVietNote();
+              voiceDraft.cancelRecording();
+              setCurrentMode("text");
+            }}
+            onSwitch={() => {
+              clearVietNote();
+              voiceDraft.cancelRecording();
+            }}
+          />
+          {initialVoiceReady && !hasPlayedOpeningAudio && !isCompleted &&
             !displayTurns.some((turn) => turn.speaker === "user") && (
             <div className={styles.readyPanel} role={audioBlockedByAutoplay || connectionError ? "alert" : "status"}>
               <span>{connectionError || (audioBlockedByAutoplay
@@ -1266,6 +1234,7 @@ function changeInterviewLanguage(code: string) {
                 <div className={styles.mediaBackdropStudio} />
 
                 <ChromaVideoCanvas
+                  key={persona.videoUrl}
                   videoSrc={persona.videoUrl}
                   isPlaying={isAudioPlaying}
                   fallbackImageUrl={persona.avatarUrl}
@@ -1322,15 +1291,19 @@ function changeInterviewLanguage(code: string) {
           )}
 
           {pendingTransition ? (
-            <section className={styles.transitionPanel} aria-live="polite" aria-label="Xác nhận tiến trình phỏng vấn">
+            <section className={`${styles.transitionPanel} ${pendingTransition.reason === "candidate_welfare" ? "fixed inset-x-4 top-1/2 z-50 mx-auto max-w-lg -translate-y-1/2 shadow-2xl ring-1 ring-amber-300 sm:inset-x-0" : ""}`} role={pendingTransition.reason === "candidate_welfare" ? "dialog" : undefined} aria-modal={pendingTransition.reason === "candidate_welfare" ? true : undefined} aria-live="polite" aria-label="Xác nhận tiến trình phỏng vấn">
               <div className={styles.transitionCopy}>
                 <span className={styles.transitionEyebrow}>
-                  <Sparkles size={14} /> {pendingTransition.reason === "overtime" ? "Cần quyết định của bạn" : "Sẵn sàng khi bạn muốn"}
+                  <Sparkles size={14} /> {pendingTransition.reason === "candidate_welfare" ? "Bạn muốn tiếp tục không?" : pendingTransition.reason === "overtime" ? "Cần quyết định của bạn" : "Sẵn sàng khi bạn muốn"}
                 </span>
                 <strong>{pendingTransition.kind === "end"
                   ? "Khép lại buổi phỏng vấn?"
                   : `Chuyển sang ${STAGE_LABELS[pendingTransition.nextStage] || "chặng tiếp theo"}?`}</strong>
-                <p>{pendingTransition.reason === "overtime"
+                <p>{pendingTransition.reason === "candidate_welfare"
+                  ? pendingTransition.kind === "end"
+                    ? "Nếu muốn dừng, hãy xác nhận kết thúc. Nếu muốn tiếp tục, AI sẽ hỏi tiếp."
+                    : "Nếu thấy phần này quá khó, bạn có thể chuyển chặng. Nếu muốn tiếp tục, AI sẽ hỏi tiếp."
+                  : pendingTransition.reason === "overtime"
                   ? `Còn ${pendingTransition.remainingRequired} nội dung chưa trao đổi. Bạn có thể tiếp tục hoặc xác nhận bỏ qua chúng.`
                   : pendingTransition.kind === "end"
                     ? "Nếu còn thắc mắc, cứ tiếp tục trò chuyện. Buổi phỏng vấn chỉ kết thúc khi bạn xác nhận."
@@ -1340,13 +1313,14 @@ function changeInterviewLanguage(code: string) {
                 <button type="button" className={styles.btnSecondaryStageDefer}
                    disabled={!canAnswer || isConfirmingTransition || isVoiceDraftBusy}
                    onClick={() => { if (["requesting", "recording"].includes(voiceDraft.state)) voiceDraft.cancelRecording(); deferStageTransition(); }}>
-                  <MessageSquare size={14} /> {pendingTransition.reason === "overtime" ? "Tiếp tục đào sâu" : "Nói thêm"}
+                  <MessageSquare size={14} /> {pendingTransition.reason === "candidate_welfare" ? "Tiếp tục phỏng vấn" : pendingTransition.reason === "overtime" ? "Tiếp tục đào sâu" : "Nói thêm"}
                 </button>
                 <button type="button" className={styles.btnGreenStageConfirm}
                    disabled={!canAnswer || isConfirmingTransition || isVoiceDraftBusy}
                    onClick={() => { if (["requesting", "recording"].includes(voiceDraft.state)) voiceDraft.cancelRecording(); confirmStageTransition(); }}>
                   <CheckCircle2 size={16} /> {isConfirmingTransition ? "Đang xác nhận..."
-                    : pendingTransition.reason === "overtime" ? "Bỏ qua và tiếp tục"
+                    : pendingTransition.reason === "candidate_welfare" ? (pendingTransition.kind === "end" ? "Kết thúc phỏng vấn" : "Chuyển chặng")
+                      : pendingTransition.reason === "overtime" ? "Bỏ qua và tiếp tục"
                       : pendingTransition.kind === "end" ? "Xác nhận kết thúc" : "Sẵn sàng chuyển"}
                 </button>
               </div>
@@ -1507,7 +1481,7 @@ function changeInterviewLanguage(code: string) {
                 {isAudioMuted ? <VolumeX size={16} color="#dc2626" /> : <Volume2 size={16} />}
               </button>
 
-              {/* Nút STAR Coaching Hint (chỉ hiển thị khi ở chế độ Huấn luyện Guided) */}
+              {/* Gợi ý AI chỉ hiển thị ở chế độ huấn luyện. */}
               {mockMode === "guided" && (
                 <button
                   type="button"
@@ -1550,6 +1524,7 @@ function changeInterviewLanguage(code: string) {
             </div>
 
             <div className={styles.settingsModalContent}>
+              <SpeechSettingsStatus language={language} />
               {/* Ngôn ngữ phỏng vấn */}
               <div className={styles.settingsSection}>
                 <label className={styles.settingsSectionLabel}>
@@ -1570,7 +1545,7 @@ function changeInterviewLanguage(code: string) {
 
               <div className={styles.settingsDivider} />
 
-              {/* Công nghệ phát giọng nói (TTS Engine) - 3 Lựa chọn: Edge, ElevenLabs, Web Speech */}
+              {/* Công nghệ phát giọng nói (TTS Engine) - 3 Lựa chọn: Edge, Voxelle AI, Web Speech */}
               <div className={styles.settingsSection}>
                 <div className={styles.settingsSectionLabel}>
                   <span>Công nghệ phát giọng nói (TTS Engine)</span>
@@ -1585,10 +1560,10 @@ function changeInterviewLanguage(code: string) {
                   </button>
                   <button
                     type="button"
-                    className={`${styles.pitchQuickBtn} ${ttsEngine === "elevenlabs" ? styles.pitchQuickBtnActive : ""}`}
-                    onClick={() => handleTtsEngineChange("elevenlabs")}
+                    className={`${styles.pitchQuickBtn} ${ttsEngine === "voxelle" ? styles.pitchQuickBtnActive : ""}`}
+                    onClick={() => handleTtsEngineChange("voxelle")}
                   >
-                    ElevenLabs AI (Studio Pro ⭐)
+                    Studio AI Pro (ZeroTTS ⭐)
                   </button>
                   {voiceOptions?.voices.some((voice) => voice.provider === "vieneu") && (
                     <button
@@ -1612,8 +1587,8 @@ function changeInterviewLanguage(code: string) {
                     ? "Web Speech API: Phát âm trực tiếp trên trình duyệt máy bạn, độ trễ thấp nhất (0ms network delay)."
                     : ttsEngine === "vieneu"
                     ? "VieNeu Cloud v4: Phát âm tiếng Việt qua máy chủ. Nếu dịch vụ gián đoạn, hệ thống thử lại bằng Edge TTS."
-                    : ttsEngine === "elevenlabs"
-                    ? "ElevenLabs AI: Giọng đọc phòng thu đỉnh cao thế giới với biểu cảm tự nhiên vượt trội (Dành cho gói Pro)."
+                    : ttsEngine === "voxelle"
+                    ? "Studio AI Pro: Giọng đọc phòng thu ZeroTTS đỉnh cao chạy cục bộ thời gian thực (Dành cho gói Pro)."
                     : "Edge TTS: Giọng đọc Microsoft Cloud AI tự nhiên và truyền cảm (Miễn phí cho mọi tài khoản)."}
                 </p>
               </div>
@@ -1670,10 +1645,10 @@ function changeInterviewLanguage(code: string) {
                       : "Giọng đọc tương thích với ngôn ngữ phỏng vấn đã chọn."}
                   </p>
                 </div>
-              ) : ttsEngine === "elevenlabs" ? (
+              ) : ttsEngine === "voxelle" ? (
                 <div className={styles.settingsSection}>
                   <div className={styles.settingsSectionLabel}>
-                    <span>Giọng đọc ElevenLabs Studio</span>
+                    <span>Giọng đọc Studio AI Pro (ZeroTTS)</span>
                     {voiceOptions?.is_premium_user ? (
                       <span className={styles.voiceTierBadge} style={{ background: "#fef3c7", color: "#b45309", border: "1px solid #fde68a" }}>
                         ⭐ Đã kích hoạt Pro
@@ -1685,28 +1660,28 @@ function changeInterviewLanguage(code: string) {
                     )}
                   </div>
                   <SimpleUserSelect
-                    id="settings-voice-select-eleven"
+                    id="settings-voice-select-voxelle"
                     value={selectedVoice}
                     disabled={!canSendText}
                     onChange={handleVoiceChange}
                     options={filteredVoices
-                      .filter((v) => v.provider === "elevenlabs")
+                      .filter((v) => v.provider === "voxelle")
                       .map((v) => ({
                         value: v.id,
                         label: `${v.name} ${v.is_locked ? "🔒 (Khóa Pro)" : "⭐"}`,
                       }))}
-                    aria-label="ElevenLabs AI Voice"
+                    aria-label="Studio AI Pro Voice"
                   />
                   {!voiceOptions?.is_premium_user && (
                     <div style={{ marginTop: 8, padding: "8px 12px", borderRadius: 8, background: "rgba(239, 68, 68, 0.08)", border: "1px solid rgba(239, 68, 68, 0.2)", fontSize: 12, color: "#b91c1c" }}>
-                      Tài khoản của bạn hiện là Free. Nâng cấp tài khoản Pro để mở khóa toàn bộ giọng ElevenLabs Studio chuẩn phòng thu.{" "}
+                      Tài khoản của bạn hiện là Free. Nâng cấp tài khoản Pro để mở khóa toàn bộ 8 giọng Studio AI Pro chuẩn phòng thu.{" "}
                       <a href="/pricing" target="_blank" rel="noopener noreferrer" style={{ fontWeight: 750, color: "#b91c1c", textDecoration: "underline" }}>
                         Xem bảng giá ↗
                       </a>
                     </div>
                   )}
                   <p className={styles.settingsHelper}>
-                    Mô hình ElevenLabs Multilingual v2 với ngữ điệu và cảm xúc chân thực nhất thế giới.
+                    Mô hình ZeroTTS AI tự nhiên, ngữ điệu chân thực và sinh âm thanh tức thì.
                   </p>
                 </div>
               ) : (
@@ -1728,6 +1703,22 @@ function changeInterviewLanguage(code: string) {
                     }))}
                     aria-label="Browser Voice"
                   />
+                  {browserVoiceName && !inferBrowserVoiceGender(browserVoiceName) && (
+                    <SimpleUserSelect
+                      id="settings-browser-character"
+                      aria-label={locale === "vi" ? "Video theo giọng trình duyệt" : "Video for browser voice"}
+                      value={browserGender ?? (isLeadLevel ? "male" : "female")}
+                      onChange={(value) => {
+                        if (value === "male" || value === "female") {
+                          setPreferredTts(language, { engine: "browser", browserVoice: browserVoiceName, browserVoiceGender: value });
+                        }
+                      }}
+                      options={[
+                        { value: "male", label: locale === "vi" ? "Video người phỏng vấn nam" : "Male interviewer video" },
+                        { value: "female", label: locale === "vi" ? "Video người phỏng vấn nữ" : "Female interviewer video" },
+                      ]}
+                    />
+                  )}
                   <p className={styles.settingsHelper}>
                     Danh sách giọng đọc được cung cấp bởi hệ điều hành / trình duyệt của thiết bị bạn.
                   </p>
@@ -1877,10 +1868,13 @@ function changeInterviewLanguage(code: string) {
                   value={selectedSttEngine}
                   disabled={!canSendText}
                   onChange={handleSttEngineChange}
-                  options={(voiceOptions?.stt_engines || [
+                  options={[...(voiceOptions?.stt_engines || [
                     { id: "browser_speech", name: "Web Speech API (Trình duyệt)", is_locked: false },
                     { id: "whisper_pro", name: "Whisper Cloud AI (Đa âm sắc)", is_locked: false },
-                  ]).map((eng) => ({
+                  ]), ...(language === "vi" ? [{
+                    id: VIETNOTE,
+                    name: locale === "vi" ? "VietNote — Nhận diện trên thiết bị" : "VietNote — On-device recognition",
+                  }] : [])].map((eng) => ({
                     value: eng.id,
                     label: eng.name,
                   }))}
@@ -1946,17 +1940,6 @@ function changeInterviewLanguage(code: string) {
                     <FastForward size={13} />
                     <span>{currentStage.is_last ? "Đề nghị kết thúc" : "Đề nghị chuyển chặng"}</span>
                   </button>
-                  <button
-                    type="button"
-                    className={styles.settingsStarBtn}
-                    onClick={() => {
-                      setIsSettingsOpen(false);
-                      setIsStarOpen(true);
-                    }}
-                  >
-                    <Sparkles size={13} />
-                    <span>Mở gợi ý cấu trúc trả lời</span>
-                  </button>
                 </div>
 
                 {!isCompleted && (
@@ -1978,18 +1961,6 @@ function changeInterviewLanguage(code: string) {
         </div>
       )}
 
-      {/* STAR Guidance Drawer */}
-      <StarGuidanceDrawer
-        isOpen={isStarOpen}
-        onClose={() => setIsStarOpen(false)}
-        showTrigger={false}
-        framework={currentIntent?.question_type || "generic"}
-        onInsertStarter={(starter) => {
-          setCurrentMode("text");
-          setTypedText((prev) => (prev ? `${prev}\n\n${starter}` : starter));
-          setIsStarOpen(false);
-        }}
-      />
     </div>
   );
 }

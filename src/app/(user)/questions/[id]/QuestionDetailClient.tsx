@@ -37,6 +37,8 @@ import { useI18n } from "@/context/I18nContext";
 import type { QuestionDetailOut, AIEvaluationResult } from "@/types/catalog";
 import type { DeliveryMetrics } from "@/types/delivery";
 import { useDeliveryVoiceRecorder } from "@/hooks/useDeliveryVoiceRecorder";
+import { useInitialVietNote } from "@/hooks/useVietNotePreparation";
+import { VietNoteChoice, VietNoteStatus } from "@/components/user-component/practice/VietNoteControls";
 import { useEvaluationPullQueue } from "@/hooks/useEvaluationPullQueue";
 import { MOCK_QUESTION_SETS } from "@/mock/questionSetsMock";
 import { getDomainTheme } from "@/constants/domainThemes";
@@ -284,20 +286,6 @@ export default function QuestionDetailClient({ questionId: propQuestionId }: Pro
     }
   }, [isFinished, questionsList, evaluationsMap, sessionTitle, setParam, searchParams, elapsedSeconds, pullQueue]);
 
-  // Timer effect
-  useEffect(() => {
-    if (!isFinished && questionsList.length > 0 && activeTab === "practice") {
-      elapsedTimerRef.current = setInterval(() => {
-        setElapsedSeconds((prev) => prev + 1);
-      }, 1000);
-    } else if (elapsedTimerRef.current) {
-      clearInterval(elapsedTimerRef.current);
-    }
-    return () => {
-      if (elapsedTimerRef.current) clearInterval(elapsedTimerRef.current);
-    };
-  }, [isFinished, questionsList.length, activeTab]);
-
   // Load questions data based on query ?q= or ?set= or propQuestionId
   useEffect(() => {
     let isMounted = true;
@@ -505,6 +493,13 @@ export default function QuestionDetailClient({ questionId: propQuestionId }: Pro
   const voiceRecorder = useDeliveryVoiceRecorder({
     language: currentQuestion?.language === "en" ? "en-US" : "vi-VN",
   });
+  const voiceStart = useInitialVietNote(currentQuestion ? currentQuestion.language || "vi" : undefined,
+    activeTab === "practice" && !isFinished);
+  useEffect(() => {
+    if (voiceStart.blocked || isFinished || questionsList.length === 0 || activeTab !== "practice") return;
+    elapsedTimerRef.current = setInterval(() => setElapsedSeconds((prev) => prev + 1), 1000);
+    return () => { if (elapsedTimerRef.current) clearInterval(elapsedTimerRef.current); };
+  }, [isFinished, questionsList.length, activeTab, voiceStart.blocked]);
 
   // Automatically reset to Quiz mode (Part 1) and reset voice recorder on question change (render-phase sync)
   const [prevIdx, setPrevIdx] = useState(currentIdx);
@@ -536,6 +531,7 @@ export default function QuestionDetailClient({ questionId: propQuestionId }: Pro
 
   const handleStopVoiceRecording = async () => {
     const voiceRes = await voiceRecorder.stopRecording();
+    if (!voiceRes.recordingSeconds) return;
     voiceCaptureRef.current = {
       audioUrl: voiceRes.audioUrl,
       recordingSeconds: voiceRes.recordingSeconds,
@@ -1648,7 +1644,12 @@ export default function QuestionDetailClient({ questionId: propQuestionId }: Pro
       )}
 
       {/* TAB 4: LUYỆN TẬP & AI CHẤM ĐIỂM */}
-      {activeTab === "practice" && (
+      {voiceStart.blocked && (
+        <VietNoteStatus state={voiceStart.state} onRetry={() => void voiceStart.retry()}
+          onType={() => { voiceStart.proceed(); setPracticeType("text"); }}
+          onSwitch={voiceStart.proceed} />
+      )}
+      {activeTab === "practice" && !voiceStart.blocked && (
         <div className={styles.contentCard} id="practice-workspace">
           <div className={styles.sectionHeader}>
             <h2 className={styles.sectionTitle}>
@@ -1975,15 +1976,19 @@ export default function QuestionDetailClient({ questionId: propQuestionId }: Pro
 
                 {voiceRecorder.isRecording && (
                   <div style={{ padding: "6px 14px", borderRadius: 8, background: "rgba(217, 130, 54, 0.08)", border: "1px dashed rgba(217, 130, 54, 0.3)", fontSize: 12, color: "#8b4513", maxWidth: 420, margin: "4px 0 10px", textAlign: "center" }}>
-                    🎙️ {voiceRecorder.interimTranscript || voiceRecorder.transcript || "Đang lắng nghe giọng nói..."}
+                    {[voiceRecorder.transcript, voiceRecorder.interimTranscript].filter(Boolean).join(" ") || "Đang lắng nghe giọng nói..."}
                   </div>
                 )}
 
+                <VietNoteChoice language={currentQuestion.language || "vi"} disabled={isCurrentLocked || voiceRecorder.isRecording || voiceRecorder.vietNoteState === "loading"} />
+                <VietNoteStatus state={voiceRecorder.vietNoteState} onRetry={handleStartVoiceRecording}
+                  onType={() => { voiceRecorder.clearVietNote(); setPracticeType("text"); }}
+                  onSwitch={() => { voiceRecorder.clearVietNote(); void handleStartVoiceRecording(); }} />
                 <div style={{ display: "flex", gap: 12 }}>
                   {!voiceRecorder.isRecording ? (
                     <button
                       type="button"
-                      disabled={isCurrentLocked}
+                      disabled={isCurrentLocked || voiceRecorder.vietNoteState === "loading" || voiceRecorder.turnState === "finalizing"}
                       onClick={handleStartVoiceRecording}
                       className={styles.recordBtn}
                       style={isCurrentLocked ? { opacity: 0.5, cursor: "not-allowed" } : {}}

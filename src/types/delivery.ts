@@ -23,7 +23,7 @@ export interface DeliveryMetrics {
   startedSpeakingAtMs: number;
   endSilenceMs: number;
   transcriptAvailable: boolean;
-  transcriptProvider: "webkitSpeechRecognition" | "SpeechRecognition" | "none";
+  transcriptProvider: "webkitSpeechRecognition" | "SpeechRecognition" | "vietnote_local" | "none";
 }
 
 export type SpeechTurnState =
