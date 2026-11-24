@@ -5,7 +5,7 @@ import { releasePreparedVietNote, VIETNOTE } from "@/lib/speech/vietnote";
 import { useVietNotePreparation } from "@/hooks/useVietNotePreparation";
 import { VietNoteStatus } from "@/components/user-component/practice/VietNoteControls";
 import { SpeechSettingsStatus } from "@/components/user-component/practice/SpeechSettingsStatus";
-import { inferBrowserVoiceGender } from "@/lib/speech/browserVoiceGender";
+import { inferBrowserVoiceGender, inferServerVoiceGender } from "@/lib/speech/browserVoiceGender";
 import { setVoiceStatus } from "@/lib/speech/voiceStatus";
 
 import { use, useEffect, useState, useMemo, useCallback, useRef, KeyboardEvent } from "react";
@@ -229,8 +229,19 @@ export default function InterviewRoomPage({
 
   const browserVoiceName = preferredTts?.browserVoice ?? browserVoices[0]?.name;
   const browserGender = preferredTts?.browserVoiceGender ?? inferBrowserVoiceGender(browserVoiceName);
-  const serverGender = voiceOptions?.voices.find((voice) => voice.id === selectedVoice)?.gender;
-  const gender = !preferredTts?.engine || preferredTts.engine === "browser" ? browserGender : serverGender;
+  const serverGender =
+    voiceOptions?.voices.find((voice) => voice.id === selectedVoice)?.gender ??
+    inferServerVoiceGender(selectedVoice);
+  const activeEngineGuess =
+    preferredTts?.engine ??
+    (selectedVoice.startsWith("voxelle:")
+      ? "voxelle"
+      : selectedVoice.startsWith("vieneu:")
+      ? "vieneu"
+      : selectedVoice !== "vi-VN-HoaiMyNeural" && meta.voice
+      ? "edge"
+      : "browser");
+  const gender = activeEngineGuess === "browser" ? browserGender : serverGender;
   const persona = (gender === "male" || (gender !== "female" && isLeadLevel))
     ? {
         name: "Marcus Chen",
