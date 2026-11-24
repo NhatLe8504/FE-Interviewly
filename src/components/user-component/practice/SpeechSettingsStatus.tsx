@@ -1,11 +1,20 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Activity, Download, RotateCcw } from "lucide-react";
 import { useI18n } from "@/context/I18nContext";
 import { voiceApi } from "@/services/voiceApi";
 import { getVoiceStatus, useVoiceStatus, type VoiceStatus } from "@/lib/speech/voiceStatus";
 import { checkVietNoteModel, prepareVietNote, requestVietNoteConsent, VIETNOTE } from "@/lib/speech/vietnote";
 import { useVoicePreferences } from "@/lib/speech/voicePreferences";
+import styles from "./VietNoteControls.module.css";
+
+function getBadgeClass(value: VoiceStatus | "configured" | "unchecked" | undefined) {
+  if (value === "ready" || value === "configured") return styles.badgeReady;
+  if (value === "checking" || value === "downloading" || value === "consent" || value === "deferred") return styles.badgeWarn;
+  if (value === "error") return styles.badgeError;
+  return styles.badgeMuted;
+}
 
 export function SpeechSettingsStatus({ language = "vi" }: { language?: string }) {
   const { locale } = useI18n();
@@ -38,10 +47,10 @@ export function SpeechSettingsStatus({ language = "vi" }: { language?: string })
     deferred: vi ? "Chưa tải · đã chọn để sau" : "Download deferred",
     downloading: vi ? "Đang tải model…" : "Downloading model…",
     ready: vi ? "Sẵn sàng" : "Ready",
-    error: vi ? "Lỗi · thử lại hoặc chọn bộ khác" : "Error · retry or switch",
+    error: vi ? "Lỗi · thử lại hoặc đổi bộ khác" : "Error · retry or switch",
     unavailable: vi ? "Không khả dụng" : "Unavailable",
     locked: vi ? "Yêu cầu Pro" : "Requires Pro",
-    configured: vi ? "Khả dụng · chưa thử trên thiết bị này" : "Available · not yet tested here",
+    configured: vi ? "Khả dụng" : "Available",
     unchecked: vi ? "Chưa kiểm tra" : "Not checked yet",
   };
 
@@ -64,26 +73,33 @@ export function SpeechSettingsStatus({ language = "vi" }: { language?: string })
   };
 
   return (
-    <div className="my-3 w-full rounded-lg border p-3 text-sm">
-      <h3 className="mb-2 font-semibold">{vi ? "Trạng thái giọng nói" : "Speech status"}</h3>
-      <dl className="space-y-1" aria-live="polite">
+    <div className={styles.speechCard}>
+      <div className={styles.speechCardHeader}>
+        <h3 className={styles.speechCardTitle}>
+          <Activity size={14} style={{ color: "#d98236" }} />
+          <span>{vi ? "Trạng thái giọng nói & thiết bị" : "Speech & device status"}</span>
+        </h3>
+      </div>
+      <dl className={styles.speechList} aria-live="polite">
         {rows.map(([label, value]) => (
-          <div className="flex flex-wrap justify-between gap-x-3" key={label}>
-            <dt>{label}</dt>
-            <dd className={value === "error" ? "font-medium text-red-600 dark:text-red-400" : "text-muted-foreground"}>
+          <div className={styles.speechRow} key={label}>
+            <dt className={styles.speechTerm}>{label}</dt>
+            <dd className={`${styles.speechValue} ${getBadgeClass(value)}`}>
               {labels[value ?? "unchecked"]}
             </dd>
           </div>
         ))}
       </dl>
-      <div className="mt-2 flex flex-wrap gap-2">
+      <div className={styles.speechActions}>
         {status.model !== "ready" && status.model !== "unavailable" && status.model !== "downloading" && (
-          <button type="button" className="min-h-11 rounded-md border px-3" onClick={requestVietNoteConsent}>
-            {vi ? "Tải model VietNote" : "Download VietNote model"}
+          <button type="button" className={styles.btnPrimaryWarm} onClick={requestVietNoteConsent}>
+            <Download size={13} />
+            <span>{vi ? "Tải model VietNote" : "Download VietNote model"}</span>
           </button>
         )}
-        <button type="button" className="min-h-11 rounded-md border px-3" onClick={retry}>
-          {vi ? "Kiểm tra lại" : "Check again"}
+        <button type="button" className={styles.btnSecondaryCrisp} onClick={retry}>
+          <RotateCcw size={13} />
+          <span>{vi ? "Kiểm tra lại" : "Check again"}</span>
         </button>
       </div>
     </div>
