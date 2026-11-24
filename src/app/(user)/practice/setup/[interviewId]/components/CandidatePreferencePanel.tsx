@@ -83,7 +83,7 @@ export function CandidatePreferencePanel({
             onClick={() => onMockModeChange("guided")}
           >
             <strong>🎯 Hướng dẫn & Gợi ý</strong>
-            <small>Có nút xin gợi ý STAR khi bí, AI động viên và khơi mở tư duy.</small>
+            <small>Có nút xin gợi ý khi bí, AI động viên và khơi mở tư duy.</small>
           </button>
           <button
             type="button"

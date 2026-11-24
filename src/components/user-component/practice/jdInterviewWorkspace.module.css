@@ -118,6 +118,19 @@
 .statusFailed { color: var(--jd-error); }
 .progressTrack { height: 6px; overflow: hidden; border-radius: 3px; background: var(--jd-hover); }
 .progressFill { height: 100%; background: var(--jd-clay); transition: width 250ms ease; }
+.generationPreview { margin-top: 22px; border-top: 1px solid var(--jd-line); padding-top: 20px; }
+.previewHeader { display: flex; align-items: center; gap: 16px; color: var(--jd-ink); }
+.previewHeader strong { font-size: 15px; font-weight: 600; }
+.previewHeader p { margin: 4px 0 0; color: var(--jd-muted); font-size: 13px; }
+.writingMascot { position: relative; display: inline-flex; flex: 0 0 auto; animation: jdWriting 2.6s ease-in-out infinite alternate; }
+.writingPen { position: absolute; right: -10px; bottom: 0; color: var(--jd-accent); transform: rotate(-28deg); animation: jdPen 0.65s ease-in-out infinite alternate; }
+.previewList { display: grid; gap: 10px; margin-top: 18px; max-height: 440px; overflow-y: auto; }
+.previewQuestion { display: grid; gap: 6px; border: 1px solid var(--jd-line); border-radius: 9px; padding: 13px 16px; background: var(--jd-surface); color: var(--jd-ink); font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.previewQuestion > span:first-child { color: var(--jd-accent); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; }
+.previewPlaceholder { border-radius: 9px; padding: 16px; color: transparent; background: linear-gradient(100deg, var(--jd-hover) 30%, var(--jd-surface) 50%, var(--jd-hover) 70%); background-size: 220% 100%; animation: jdShimmer 2s linear infinite; user-select: none; }
+@keyframes jdWriting { to { transform: translateX(13px); } }
+@keyframes jdPen { to { transform: rotate(-12deg) translateY(-4px); } }
+@keyframes jdShimmer { to { background-position-x: -220%; } }
 .stepsGrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .step { padding: 12px; border: 1px solid var(--jd-line); border-radius: 6px; color: var(--jd-muted); font-size: 13px; line-height: 1.6; }
 .step[data-complete="true"] { background: var(--jd-hover); color: var(--jd-accent); }

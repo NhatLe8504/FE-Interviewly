@@ -1,4 +1,4 @@
-import { request } from "./apiClient";
+import { API_BASE_URL, getStoredToken, request } from "./apiClient";
 
 export interface JDEvidenceItem {
   id: string;
@@ -74,9 +74,13 @@ export interface InterviewScriptResult {
 
 export interface JDJobStatusResponse {
   job_id: string;
-  status: "PENDING" | "INGESTING" | "NORMALIZED" | "ANALYZING" | "PLANNING" | "GENERATING" | "VALIDATING" | "COMPLETED" | "FAILED" | "RETRYING" | "needs_review";
+  status: "PENDING" | "INGESTING" | "NORMALIZED" | "ANALYZING" | "PLANNING" | "GENERATING" | "VALIDATING" | "COMPLETED" | "FAILED" | "RETRYING" | "WAITING_RATE_LIMIT" | "PAUSED_QUOTA" | "needs_review";
   stage: string;
   progress_pct: number;
+  created_at?: string | null;
+  completed_questions?: number;
+  total_questions?: number;
+  partial_questions?: ScriptItem[];
   result?: InterviewScriptResult | null;
   error?: string | null;
   warnings?: string[];
@@ -85,7 +89,7 @@ export interface JDJobStatusResponse {
 
 export interface JDJobSummary {
   job_id: string;
-  status: "PENDING" | "INGESTING" | "NORMALIZED" | "ANALYZING" | "PLANNING" | "GENERATING" | "VALIDATING" | "COMPLETED" | "FAILED" | "RETRYING" | "needs_review";
+  status: "PENDING" | "INGESTING" | "NORMALIZED" | "ANALYZING" | "PLANNING" | "GENERATING" | "VALIDATING" | "COMPLETED" | "FAILED" | "RETRYING" | "WAITING_RATE_LIMIT" | "PAUSED_QUOTA" | "needs_review";
   stage: string;
   progress_pct: number;
   source_type: string;
@@ -123,6 +127,40 @@ export interface JDStartSessionResponse {
   total_questions: number;
   estimated_minutes: number;
   all_questions: string[];
+}
+
+export async function subscribeJDProgress(
+  jobId: string,
+  signal: AbortSignal,
+  onUpdate: (progress: Partial<JDJobStatusResponse>) => void,
+): Promise<void> {
+  const token = getStoredToken();
+  const response = await fetch(`${API_BASE_URL}/api/v1/interviews/from-jd/jobs/${jobId}/status/stream`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    signal,
+    cache: "no-store",
+  });
+  if (!response.ok || !response.body) throw new Error(`Progress stream HTTP ${response.status}`);
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    while (!signal.aborted) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+      let boundary = buffer.indexOf("\n\n");
+      while (boundary !== -1) {
+        const event = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        const data = event.split("\n").find((line) => line.startsWith("data: "));
+        if (data) onUpdate(JSON.parse(data.slice(6)) as Partial<JDJobStatusResponse>);
+        boundary = buffer.indexOf("\n\n");
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 export const jdInterviewApi = {

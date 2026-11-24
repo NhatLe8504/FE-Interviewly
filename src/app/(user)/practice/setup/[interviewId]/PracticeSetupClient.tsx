@@ -1,5 +1,9 @@
 "use client";
 
+import { getVoicePreferences, usesVietNote } from "@/lib/speech/voicePreferences";
+import { useVietNotePreparation } from "@/hooks/useVietNotePreparation";
+import { VietNoteChoice, VietNoteStatus } from "@/components/user-component/practice/VietNoteControls";
+
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -47,7 +51,7 @@ const STAGE_DEFINITIONS: readonly StageDefinition[] = [
   {
     id: "technical",
     label: "Phỏng vấn chuyên môn",
-    description: "Kinh nghiệm dự án, kiến trúc hệ thống và phương pháp STAR.",
+    description: "Kinh nghiệm thực tế, kiến thức chuyên môn và tình huống ứng dụng.",
     icon: Briefcase,
     color: "#d98236",
   },
@@ -160,7 +164,7 @@ export function PracticeSetupClient({ interviewId }: PracticeSetupClientProps) {
             isCustomJd: res.is_custom_jd,
             testimonial: {
               quote:
-                "Bộ câu hỏi và thang điểm năng lực được AI bóc tách chính xác từ bản mô tả công việc (JD), kèm khung đánh giá STAR và tiêu chí chấm điểm chuyên sâu.",
+                "Bộ câu hỏi và thang điểm năng lực được AI bóc tách chính xác từ bản mô tả công việc (JD), kèm tiêu chí chấm điểm chuyên sâu.",
               author: "AI Interview Coach",
               role: "JD Intelligence Engine",
             },
@@ -169,12 +173,12 @@ export function PracticeSetupClient({ interviewId }: PracticeSetupClientProps) {
                 ? res.skills
                 : res.focus_areas && res.focus_areas.length > 0
                 ? res.focus_areas
-                : ["Kỹ năng chuyên môn", "Hành vi STAR", "Xử lý tình huống thực tế"],
+                : ["Kỹ năng chuyên môn", "Kinh nghiệm thực tế", "Xử lý tình huống thực tế"],
             category: "software",
             sampleQuestions: (res.questions || []).map((q: any, idx: number) => ({
               question_id: q.order_index ?? idx + 1,
               question_text: q.question_text || "",
-              star_hint: q.rationale || "Áp dụng phương pháp STAR để trả lời chi tiết.",
+              star_hint: q.rationale || "Trả lời rõ lập luận và dẫn chứng phù hợp.",
             })),
           };
           setJdInterview(adapted);
@@ -221,6 +225,7 @@ export function PracticeSetupClient({ interviewId }: PracticeSetupClientProps) {
   const [stageSelectedQuestions, setStageSelectedQuestions] = useState(DEFAULT_STAGE_QUESTION_SELECTIONS);
   const [selectingStageKey, setSelectingStageKey] = useState<PracticeStageKey | null>(null);
   const [isLaunching, setIsLaunching] = useState(false);
+  const vietNote = useVietNotePreparation();
   const [setupError, setSetupError] = useState<string | null>(null);
 
   const isJdInterview = interviewId.startsWith("jd_") || !preMadeInterview;
@@ -265,8 +270,8 @@ export function PracticeSetupClient({ interviewId }: PracticeSetupClientProps) {
     });
   };
 
-  const handleStartInterview = async () => {
-    if (!interview) return;
+  const handleStartInterview = async (startMode: "voice" | "text" = usesVietNote(language) ? "voice" : mode) => {
+    if (!interview || isLaunching) return;
 
     setSetupError(null);
     if (planValidationError) {
@@ -275,12 +280,17 @@ export function PracticeSetupClient({ interviewId }: PracticeSetupClientProps) {
     }
 
     primeInterviewAudio();
+    setIsLaunching(true);
+    if (startMode === "voice" && usesVietNote(language) && !(await vietNote.prepare())) {
+      releasePrimedInterviewAudio();
+      setIsLaunching(false);
+      return;
+    }
     const voiceOptionsController = new AbortController();
     const voiceOptionsTimeout = window.setTimeout(() => voiceOptionsController.abort(), 5000);
     const voiceOptionsPromise = voiceApi.getVoiceOptions(language, voiceOptionsController.signal)
       .catch(() => null)
       .finally(() => window.clearTimeout(voiceOptionsTimeout));
-    setIsLaunching(true);
     try {
       const selectedQuestionIds = getPlanQuestionIds(stageConfigs);
       let sessionId: number | string | undefined;
@@ -288,7 +298,7 @@ export function PracticeSetupClient({ interviewId }: PracticeSetupClientProps) {
       if (interviewId.startsWith("jd_") || !preMadeInterview) {
         const jdSession = await jdInterviewApi.startSession(
           interviewId,
-          mode,
+          startMode,
           bargeInEnabled,
           selectedStages,
           stageConfigs,
@@ -302,7 +312,7 @@ export function PracticeSetupClient({ interviewId }: PracticeSetupClientProps) {
           role_name: interview.title,
           level: interview.level,
           language: questionBankLanguage,
-          mode,
+          mode: startMode,
           barge_in_enabled: bargeInEnabled,
           stage_configs: stageConfigs,
           selected_question_ids: selectedQuestionIds,
@@ -314,13 +324,7 @@ export function PracticeSetupClient({ interviewId }: PracticeSetupClientProps) {
       }
       const preloadedVoiceOptions = await voiceOptionsPromise;
 
-      let cachedVoice: string | undefined = undefined;
-      try {
-        cachedVoice =
-          localStorage.getItem(`interviewly_preferred_voice_${language}`) ||
-          localStorage.getItem("interviewly_preferred_voice") ||
-          undefined;
-      } catch {}
+      const cachedVoice = getVoicePreferences().tts[language]?.voice;
 
       try {
         if (interview.originJobId) {
@@ -335,7 +339,7 @@ export function PracticeSetupClient({ interviewId }: PracticeSetupClientProps) {
             levelLabel: interview.levelLabel,
             language,
             languageLabel: getInterviewLanguage(language).label,
-            mode,
+            mode: startMode,
             voice: cachedVoice,
             preloadedVoiceOptions,
             bargeInEnabled,
@@ -433,6 +437,10 @@ export function PracticeSetupClient({ interviewId }: PracticeSetupClientProps) {
             onChooseQuestions={setSelectingStageKey}
           />
 
+          <VietNoteChoice language={language} disabled={isLaunching} />
+          <VietNoteStatus state={vietNote.state} onRetry={() => void handleStartInterview()}
+            onType={() => { vietNote.clear(); void handleStartInterview("text"); }}
+            onSwitch={() => { vietNote.clear(); void handleStartInterview("voice"); }} />
           <PlanSummary
             stageDefinitions={STAGE_DEFINITIONS}
             selectedStages={selectedStages}

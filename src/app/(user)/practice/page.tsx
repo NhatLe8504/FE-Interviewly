@@ -42,6 +42,8 @@ const JOB_STATUSES: Record<JDJobSummary["status"], string> = {
   needs_review: "Cần xác nhận thông tin JD",
   FAILED: "Tạo câu hỏi chưa thành công",
   RETRYING: "Đang thử lại",
+  WAITING_RATE_LIMIT: "Đang chờ lượt AI",
+  PAUSED_QUOTA: "Tạm chờ hạn mức AI",
 };
 const DATE_FORMAT = new Intl.DateTimeFormat("vi-VN", {
   day: "2-digit", month: "2-digit", year: "numeric", timeZone: "Asia/Ho_Chi_Minh",

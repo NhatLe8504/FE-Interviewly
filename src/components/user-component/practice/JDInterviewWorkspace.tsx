@@ -1,5 +1,9 @@
 "use client";
 
+import { usesVietNote } from "@/lib/speech/voicePreferences";
+import { useVietNotePreparation } from "@/hooks/useVietNotePreparation";
+import { VietNoteChoice, VietNoteStatus } from "./VietNoteControls";
+
 import React, { useState, useRef, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -25,9 +29,11 @@ import {
   Bookmark,
   Check,
   Sparkles,
+  PenLine,
 } from "lucide-react";
 import {
   jdInterviewApi,
+  subscribeJDProgress,
   JDJobStatusResponse,
   InterviewScriptResult,
   ScriptItem,
@@ -36,6 +42,29 @@ import {
 import { Button } from "@/components/ui/button";
 import { PageMascot } from "@/components/user-component/common/PageMascot";
 import styles from "./jdInterviewWorkspace.module.css";
+
+function ScrambleQuestion({ text }: { text: string }) {
+  const [visible, setVisible] = useState("");
+  useEffect(() => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setVisible(text);
+      return;
+    }
+    const glyphs = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    let frame = 0;
+    setVisible(Array.from(text, (letter) => letter === " " ? letter : glyphs[Math.floor(Math.random() * glyphs.length)]).join(""));
+    const timer = window.setInterval(() => {
+      frame += 1;
+      const revealed = Math.ceil((frame / 12) * text.length);
+      setVisible(Array.from(text, (letter, index) =>
+        index < revealed || letter === " " ? letter : glyphs[Math.floor(Math.random() * glyphs.length)]
+      ).join(""));
+      if (frame >= 12) window.clearInterval(timer);
+    }, 35);
+    return () => window.clearInterval(timer);
+  }, [text]);
+  return <span aria-label={text} aria-live="off"><span aria-hidden="true">{visible}</span></span>;
+}
 
 export function JDInterviewWorkspace() {
   const router = useRouter();
@@ -65,8 +94,10 @@ export function JDInterviewWorkspace() {
     }
   }
   const [jobState, setJobState] = useState<JDJobStatusResponse | null>(null);
+  const [clockNow, setClockNow] = useState(() => Date.now());
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isStartingSession, setIsStartingSession] = useState(false);
+  const vietNote = useVietNotePreparation();
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // Review & Context editing state
@@ -85,7 +116,7 @@ export function JDInterviewWorkspace() {
   // Status Polling Effect
   useEffect(() => {
     if (!jobId) return;
-    if (jobState?.status === "COMPLETED" || jobState?.status === "needs_review") return;
+    if (jobState?.status === "COMPLETED" || jobState?.status === "needs_review" || jobState?.status === "FAILED") return;
 
     let isStopped = false;
     const interval = setInterval(async () => {
@@ -141,6 +172,24 @@ export function JDInterviewWorkspace() {
       clearInterval(interval);
     };
   }, [jobId, jobState?.status, router, selectedVariantId]);
+
+  useEffect(() => {
+    if (!jobId) return;
+    const controller = new AbortController();
+    void subscribeJDProgress(jobId, controller.signal, (progress) => {
+      if (progress.status === "COMPLETED" || progress.status === "needs_review" || progress.status === "FAILED") {
+        void jdInterviewApi.getJobStatus(jobId).then(setJobState).catch(() => {});
+      } else {
+        setJobState((previous) => previous ? { ...previous, ...progress, result: null } : {
+          job_id: jobId, status: progress.status || "PENDING", stage: progress.stage || "Đang xử lý...",
+          progress_pct: progress.progress_pct || 0, ...progress,
+        });
+      }
+    }).catch((error) => {
+      if (!controller.signal.aborted) console.warn("JD progress stream unavailable; polling continues", error);
+    });
+    return () => controller.abort();
+  }, [jobId]);
 
   const handleStartGeneration = async () => {
     setErrorMessage(null);
@@ -225,10 +274,11 @@ export function JDInterviewWorkspace() {
     }
   };
 
-  const handleLaunchInterview = async () => {
-    if (!jobId) return;
+  const handleLaunchInterview = async (mode: "voice" | "text" = "voice") => {
+    if (!jobId || isStartingSession) return;
     setIsStartingSession(true);
     try {
+      if (mode === "voice" && usesVietNote("vi") && !(await vietNote.prepare())) return;
       const sess = await jdInterviewApi.startSession(
         jobId,
         "text",
@@ -245,7 +295,7 @@ export function JDInterviewWorkspace() {
               roleLabel: sess.role,
               companyName: sess.company_name || "",
               levelLabel: sess.seniority,
-              mode: "voice",
+              mode,
               bargeInEnabled: true,
               selected_stages: ["warmup", "technical", "closing"],
               totalDurationMinutes: sess.estimated_minutes,
@@ -273,12 +323,22 @@ export function JDInterviewWorkspace() {
     }
   };
 
-  const scriptResult: InterviewScriptResult | null = jobState?.result || null;
+  useEffect(() => {
+    if (!jobState || ["COMPLETED", "needs_review", "FAILED"].includes(jobState.status)) return;
+    setClockNow(Date.now());
+    const interval = setInterval(() => setClockNow(Date.now()), 1000);
+    return () => clearInterval(interval);
+  }, [jobState?.status, jobState?.job_id]);
+
+  const isGenerating = Boolean(jobState && !["COMPLETED", "needs_review", "FAILED"].includes(jobState.status));
+  const startedAt = jobState?.created_at ? Date.parse(jobState.created_at) : NaN;
+  const elapsedSeconds = Number.isFinite(startedAt) ? Math.max(0, Math.floor((clockNow - startedAt) / 1000)) : null;
+  const elapsedTime = elapsedSeconds === null ? null : `${Math.floor(elapsedSeconds / 60).toString().padStart(2, "0")}:${(elapsedSeconds % 60).toString().padStart(2, "0")}`;
+  const scriptResult: InterviewScriptResult | null = isGenerating || jobState?.status === "FAILED" ? null : jobState?.result || null;
   const showInput = !jobId && !isSubmitting;
 
   const isLegacyJob = Boolean(scriptResult && ((scriptResult.schema_version ?? 1) < 2 || !scriptResult.variants?.length));
   const hasValidatedVariant = Boolean(scriptResult?.variants?.some((variant) => variant.status === "validated"));
-  const isGenerating = Boolean(jobState && !["COMPLETED", "needs_review", "FAILED"].includes(jobState.status));
   const stageCounts = (scriptResult?.questions || []).reduce((counts, question) => {
     const stage = question.stage_key || (question.section_type === "introduction" ? "warmup" : question.section_type === "closing" ? "closing" : "technical");
     counts[stage] += 1;
@@ -602,12 +662,12 @@ export function JDInterviewWorkspace() {
               {isSubmittingReview ? (
                 <>
                   <Loader2 className="size-4 animate-spin" />
-                  <span>Đang cập nhật & tạo bộ đề...</span>
+                  <span>Đang lưu vai trò...</span>
                 </>
               ) : (
                 <>
                   <Check className="size-4 mr-1.5" />
-                  <span>Xác nhận & Hoàn thiện kịch bản</span>
+                  <span>Xác nhận thông tin vai trò</span>
                 </>
               )}
             </Button>
@@ -644,24 +704,52 @@ export function JDInterviewWorkspace() {
             )}
           </div>
 
+          {isGenerating && elapsedTime !== null && (
+            <div className="mb-2 text-right text-xs tabular-nums text-muted-foreground" role="timer" aria-label={`Thời gian đã chạy ${elapsedTime}`}>
+              Đã chạy {elapsedTime}
+            </div>
+          )}
           <div className={styles.progressTrack} role="progressbar" aria-valuenow={jobState.progress_pct} aria-valuemin={0} aria-valuemax={100}>
             <div className={styles.progressFill} style={{ width: `${jobState.progress_pct}%` }} />
           </div>
 
           <div className={styles.stepsGrid}>
-            <div className={styles.step} data-complete={jobState.progress_pct >= 25}>
+            <div className={styles.step} data-complete={jobState.progress_pct >= 10}>
               1. Đọc văn bản JD
             </div>
-            <div className={styles.step} data-complete={jobState.progress_pct >= 45}>
+            <div className={styles.step} data-complete={jobState.progress_pct >= 18}>
               2. Trích xuất năng lực & bằng chứng
             </div>
-            <div className={styles.step} data-complete={jobState.progress_pct >= 85}>
+            <div className={styles.step} data-complete={jobState.progress_pct >= 95}>
               3. Sinh các biến thể bộ đề
             </div>
             <div className={styles.step} data-complete={jobState.progress_pct >= 100}>
               4. Kiểm định chất lượng
             </div>
           </div>
+          {isGenerating && (
+            <div className={styles.generationPreview}>
+              <div className={styles.previewHeader}>
+                <span className={styles.writingMascot}><PageMascot size={54} /><PenLine size={22} className={styles.writingPen} /></span>
+                <div><strong>Đang viết bộ câu hỏi</strong><p>{jobState.completed_questions ?? 0}/{jobState.total_questions ?? 25} câu đã lưu · Bản xem trước, đang kiểm định</p></div>
+              </div>
+              <div className={styles.previewList} aria-live="polite" aria-relevant="additions">
+                {(jobState.partial_questions || []).map((question, index) => (
+                  <div className={styles.previewQuestion} key={`${question.stage_key}-${question.question_text}`}>
+                    <span>{index + 1}. {question.stage_key === "warmup" ? "Mở đầu" : question.stage_key === "closing" ? "Kết thúc" : "Chuyên môn"}</span>
+                    <ScrambleQuestion text={question.question_text} />
+                  </div>
+                ))}
+                <div className={styles.previewPlaceholder} aria-hidden="true">Câu tiếp theo đang được viết ···················</div>
+              </div>
+            </div>
+          )}
+          {jobState.status === "FAILED" && (
+            <div role="alert">
+              {jobState.error && <p>{jobState.error}</p>}
+              <Button type="button" variant="home-outline" onClick={() => setIsEditingContext(true)}>Chỉnh thông tin và thử lại</Button>
+            </div>
+          )}
         </div>
       )}
 
@@ -722,7 +810,7 @@ export function JDInterviewWorkspace() {
                 type="button"
                 variant="home-outline"
                 disabled={isStartingSession || isGenerating || !hasValidatedVariant}
-                onClick={handleLaunchInterview}
+                onClick={() => void handleLaunchInterview()}
               >
                 {isStartingSession ? (
                   <Loader2 className="size-4 animate-spin" />
@@ -732,6 +820,10 @@ export function JDInterviewWorkspace() {
                 <span>Vào thẳng phòng</span>
               </Button>
             </div>
+            <VietNoteChoice language="vi" disabled={isStartingSession} />
+            <VietNoteStatus state={vietNote.state} onRetry={() => void handleLaunchInterview()}
+              onType={() => { vietNote.clear(); void handleLaunchInterview("text"); }}
+              onSwitch={() => { vietNote.clear(); void handleLaunchInterview(); }} />
           </div>
 
           {isLegacyJob && (
@@ -798,7 +890,7 @@ export function JDInterviewWorkspace() {
                 introduction: "Mở đầu",
                 domain_knowledge: "Nghiệp vụ",
                 scenario: "Tình huống",
-                behavioral: "Hành vi STAR",
+                behavioral: "Kinh nghiệm thực tế",
                 closing: "Chào kết",
               }[item.subtype || ""] || item.section_type;
 
