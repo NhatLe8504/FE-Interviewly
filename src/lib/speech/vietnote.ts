@@ -72,9 +72,14 @@ export function acceptVietNoteDownload() {
     const results = await Promise.allSettled(modelFiles.map(async ({ url, size }) => {
       if (await cache.match(url)) return;
       const response = await fetch(url, { credentials: "omit", priority: "low", signal: AbortSignal.timeout(120_000) });
-      if (!response.ok) throw new Error(VIETNOTE_LOAD_ERROR);
+      if (!response.ok) throw new Error(`Download failed (${response.status}): ${url}`);
+      const contentType = response.headers.get("content-type") || "";
+      if (contentType.includes("text/html")) throw new Error(`Invalid asset content-type for ${url}`);
       const length = response.headers.get("content-length");
-      if (length && Number(length) !== size) throw new Error(VIETNOTE_LOAD_ERROR);
+      const encoding = response.headers.get("content-encoding");
+      if (!encoding && length && Number(length) !== size) {
+        throw new Error(`Unexpected asset size (${length} != ${size}) for ${url}`);
+      }
       await cache.put(url, response);
     }));
     if (results.some((result) => result.status === "rejected")) throw new Error(VIETNOTE_LOAD_ERROR);
@@ -109,31 +114,39 @@ type WorkerResult = {
   text?: string;
   final?: string;
   partial?: string;
+  message?: string;
 };
 
 function waitFor(worker: Worker, type: WorkerResult["type"], timeoutMs: number, signal?: AbortSignal) {
   return new Promise<WorkerResult>((resolve, reject) => {
-    const timer = setTimeout(fail, timeoutMs);
+    const timer = setTimeout(() => fail("VietNote worker timeout"), timeoutMs);
     function cleanup() {
       clearTimeout(timer);
       worker.removeEventListener("message", receive);
-      worker.removeEventListener("error", fail);
-      signal?.removeEventListener("abort", fail);
+      worker.removeEventListener("error", onWorkerError);
+      signal?.removeEventListener("abort", onAbort);
     }
-    function fail() {
+    function fail(reason?: string) {
       cleanup();
+      if (reason) console.warn("[VietNote]", reason);
       reject(new Error(VIETNOTE_LOAD_ERROR));
     }
+    function onWorkerError(ev: ErrorEvent) {
+      fail(ev.message || "Worker error");
+    }
+    function onAbort() {
+      fail("Aborted");
+    }
     function receive({ data }: MessageEvent<WorkerResult>) {
-      if (data.type === "error") fail();
+      if (data.type === "error") fail(data.message || "Worker reported error");
       if (data.type !== type) return;
       cleanup();
       resolve(data);
     }
     worker.addEventListener("message", receive);
-    worker.addEventListener("error", fail);
-    signal?.addEventListener("abort", fail, { once: true });
-    if (signal?.aborted) fail();
+    worker.addEventListener("error", onWorkerError);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal?.aborted) onAbort();
   });
 }
 

@@ -37,10 +37,10 @@ function receiveAudio({ data, currentTarget }) {
       previousText = partial;
       self.postMessage({ type: "transcript", final: segments.join(" "), partial });
     }
-  } catch {
+  } catch (err) {
     closeStream();
     currentTarget.close();
-    self.postMessage({ type: "error" });
+    self.postMessage({ type: "error", message: err?.message || String(err) });
   }
 }
 
@@ -51,8 +51,8 @@ self.onmessage = async ({ data, ports }) => {
       const cache = await caches.open(data.cacheName);
       const module = await initASRModule();
       for (const url of data.files) {
-        const response = await cache.match(url);
-        if (!response) throw new Error("Model file missing");
+        const response = await cache.match(url, { ignoreSearch: true });
+        if (!response) throw new Error(`Model file missing in cache: ${url}`);
         const name = url.slice(url.lastIndexOf("/") + 1);
         module.FS_createDataFile("/", name, new Uint8Array(await response.arrayBuffer()), true, false, true);
       }
@@ -80,7 +80,7 @@ self.onmessage = async ({ data, ports }) => {
       ports[0].onmessage = receiveAudio;
       self.postMessage({ type: "started" });
     }
-  } catch {
-    self.postMessage({ type: "error" });
+  } catch (err) {
+    self.postMessage({ type: "error", message: err?.message || String(err) });
   }
 };
