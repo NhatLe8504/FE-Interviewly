@@ -1,0 +1,10 @@
+{
+  "version": "vietnote-938e76b-sherpaw-0.3.0",
+  "revision": "938e76bc1acfad0062b5841943a334c6f65e2d46",
+  "files": {
+    "encoder.int8.onnx": 71186627,
+    "decoder.int8.onnx": 12869829,
+    "joiner.int8.onnx": 3202453,
+    "tokens.txt": 77730
+  }
+}

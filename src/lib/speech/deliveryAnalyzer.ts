@@ -167,7 +167,7 @@ export function computeDeliveryMetrics(params: {
   averagePauseMs: number;
   startedSpeakingAtMs: number;
   endSilenceMs: number;
-  transcriptProvider: "webkitSpeechRecognition" | "SpeechRecognition" | "none";
+  transcriptProvider: DeliveryMetrics["transcriptProvider"];
 }): DeliveryMetrics {
   const {
     transcript,

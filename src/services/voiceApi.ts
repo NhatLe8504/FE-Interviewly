@@ -3,7 +3,7 @@ import { request } from "./apiClient";
 export interface VoiceOptionItem {
   id: string;
   name: string;
-  provider: "edge" | "elevenlabs" | "vieneu" | "browser";
+  provider: "edge" | "voxelle" | "vieneu" | "browser";
   language: string;
   gender: string;
   description: string;
@@ -31,6 +31,11 @@ export interface VoiceOptionsResponse {
 }
 
 export const voiceApi = {
+  getTtsStatus: (signal?: AbortSignal) => request<{
+    voxelle: "ready" | "error" | "unavailable";
+    vieneu: "configured" | "unavailable";
+  }>("/api/v1/voice/tts/status", { method: "GET", signal, cache: "no-store" }),
+
   getVoiceOptions: async (language?: string, signal?: AbortSignal): Promise<VoiceOptionsResponse> => {
     const query = language ? `?language=${encodeURIComponent(language)}` : "";
     return request<VoiceOptionsResponse>(`/api/v1/voice/options${query}`, {

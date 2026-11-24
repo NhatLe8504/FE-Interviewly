@@ -1,0 +1,288 @@
+import manifest from "./vietnote-assets.json";
+import { getVoiceStatus, setVoiceStatus } from "./voiceStatus";
+
+const assetRoot = `/speech/vietnote/${manifest.version}`;
+const cacheName = manifest.version;
+const modelFiles = Object.entries(manifest.files).map(([name, size]) => ({ url: `${assetRoot}/model/${name}`, size }));
+export const VIETNOTE = "vietnote_local";
+export const VIETNOTE_LOAD_ERROR = "Không thể chuẩn bị nhận diện VietNote trên thiết bị này.";
+
+let download: Promise<void> | undefined;
+let consent: { resolve: () => void; reject: (error: Error) => void } | undefined;
+let consentTask: Promise<void> | undefined;
+let preflight: Promise<Worker> | undefined;
+let preflightController: AbortController | undefined;
+let warmWorker: Worker | undefined;
+let warmTimer: ReturnType<typeof setTimeout> | undefined;
+
+function finishConsent(error?: Error) {
+  const pending = consent;
+  consent = undefined;
+  consentTask = undefined;
+  if (error) pending?.reject(error);
+  else pending?.resolve();
+}
+
+function supportsVietNote() {
+  return "caches" in window && typeof Worker !== "undefined" && typeof AudioWorkletNode !== "undefined" &&
+    typeof WebAssembly !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
+}
+
+async function hasVietNoteModel() {
+  const cache = await caches.open(cacheName);
+  const matches = await Promise.all(modelFiles.map(({ url }) => cache.match(url)));
+  return matches.every(Boolean);
+}
+
+export async function checkVietNoteModel(prompt = false) {
+  if (download) return;
+  if (!supportsVietNote()) {
+    setVoiceStatus("model", "unavailable");
+    setVoiceStatus("stt:vietnote_local", "unavailable");
+    return;
+  }
+  try {
+    if (await hasVietNoteModel()) {
+      setVoiceStatus("model", "ready");
+      finishConsent();
+    } else if (prompt && !getVoiceStatus("model")) {
+      setVoiceStatus("model", "consent");
+    } else if (getVoiceStatus("model") === "ready") {
+      clearWarmWorker();
+      setVoiceStatus("model", "consent");
+    }
+  } catch {
+    setVoiceStatus("model", "error");
+  }
+}
+
+export function requestVietNoteConsent() {
+  if (supportsVietNote() && !download) setVoiceStatus("model", "consent");
+}
+
+export function declineVietNoteDownload() {
+  setVoiceStatus("model", "deferred");
+  finishConsent(new Error(VIETNOTE_LOAD_ERROR));
+}
+
+export function acceptVietNoteDownload() {
+  setVoiceStatus("model", "downloading");
+  download ??= (async () => {
+    const cache = await caches.open(cacheName);
+    const results = await Promise.allSettled(modelFiles.map(async ({ url, size }) => {
+      if (await cache.match(url)) return;
+      const response = await fetch(url, { credentials: "omit", priority: "low", signal: AbortSignal.timeout(120_000) });
+      if (!response.ok) throw new Error(VIETNOTE_LOAD_ERROR);
+      const length = response.headers.get("content-length");
+      if (length && Number(length) !== size) throw new Error(VIETNOTE_LOAD_ERROR);
+      await cache.put(url, response);
+    }));
+    if (results.some((result) => result.status === "rejected")) throw new Error(VIETNOTE_LOAD_ERROR);
+  })().then(() => {
+    setVoiceStatus("model", "ready");
+    finishConsent();
+  }, (error: unknown) => {
+    setVoiceStatus("model", "error");
+    finishConsent(error instanceof Error ? error : new Error(VIETNOTE_LOAD_ERROR));
+    throw error;
+  }).finally(() => {
+    download = undefined;
+  });
+  return download;
+}
+
+async function requireVietNoteModel() {
+  if (download) return download;
+  if (await hasVietNoteModel()) {
+    setVoiceStatus("model", "ready");
+    return;
+  }
+  if (download) return download;
+  if (getVoiceStatus("model") === "deferred") throw new Error(VIETNOTE_LOAD_ERROR);
+  consentTask ??= new Promise<void>((resolve, reject) => { consent = { resolve, reject }; });
+  requestVietNoteConsent();
+  return consentTask;
+}
+
+type WorkerResult = {
+  type: "ready" | "started" | "transcript" | "final" | "error";
+  text?: string;
+  final?: string;
+  partial?: string;
+};
+
+function waitFor(worker: Worker, type: WorkerResult["type"], timeoutMs: number, signal?: AbortSignal) {
+  return new Promise<WorkerResult>((resolve, reject) => {
+    const timer = setTimeout(fail, timeoutMs);
+    function cleanup() {
+      clearTimeout(timer);
+      worker.removeEventListener("message", receive);
+      worker.removeEventListener("error", fail);
+      signal?.removeEventListener("abort", fail);
+    }
+    function fail() {
+      cleanup();
+      reject(new Error(VIETNOTE_LOAD_ERROR));
+    }
+    function receive({ data }: MessageEvent<WorkerResult>) {
+      if (data.type === "error") fail();
+      if (data.type !== type) return;
+      cleanup();
+      resolve(data);
+    }
+    worker.addEventListener("message", receive);
+    worker.addEventListener("error", fail);
+    signal?.addEventListener("abort", fail, { once: true });
+    if (signal?.aborted) fail();
+  });
+}
+
+export function releasePreparedVietNote() {
+  preflightController?.abort();
+  preflightController = undefined;
+  preflight = undefined;
+  clearWarmWorker();
+}
+
+function clearWarmWorker() {
+  clearTimeout(warmTimer);
+  warmWorker?.terminate();
+  warmWorker = undefined;
+}
+
+function keepWarm(worker: Worker) {
+  clearWarmWorker();
+  warmWorker = worker;
+  warmTimer = setTimeout(clearWarmWorker, 90_000);
+}
+
+async function prepareWorker(signal?: AbortSignal) {
+  const worker = new Worker("/speech/vietnote-worker.js", { type: "module" });
+  try {
+    const ready = waitFor(worker, "ready", 45_000, signal);
+    worker.postMessage({
+      type: "init",
+      runtime: `${assetRoot}/runtime/index.js`,
+      cacheName,
+      files: modelFiles.map(({ url }) => new URL(url, location.origin).href),
+    });
+    await ready;
+    return worker;
+  } catch (error) {
+    worker.terminate();
+    throw error;
+  }
+}
+
+export async function prepareVietNote() {
+  if (!supportsVietNote()) {
+    setVoiceStatus("stt:vietnote_local", "unavailable");
+    throw new Error(VIETNOTE_LOAD_ERROR);
+  }
+  if (warmWorker) return;
+  if (!preflight) {
+    const controller = new AbortController();
+    preflightController = controller;
+    preflight = (async () => {
+      await requireVietNoteModel();
+      if (controller.signal.aborted) throw new Error(VIETNOTE_LOAD_ERROR);
+      setVoiceStatus("stt:vietnote_local", "checking");
+      const worker = await prepareWorker(controller.signal);
+      keepWarm(worker);
+      setVoiceStatus("stt:vietnote_local", "ready");
+      return worker;
+    })().catch((error: unknown) => {
+      if (!controller.signal.aborted && getVoiceStatus("model") !== "deferred") {
+        setVoiceStatus("stt:vietnote_local", "error");
+      }
+      throw error;
+    }).finally(() => {
+      if (preflightController === controller) {
+        preflight = undefined;
+        preflightController = undefined;
+      }
+    });
+  }
+  await preflight;
+}
+
+export interface VietNoteCapture {
+  finish(): Promise<string>;
+  abort(): void;
+}
+
+export async function startVietNoteCapture(
+  stream: MediaStream,
+  onTranscript: (final: string, partial: string) => void,
+  onError: () => void,
+): Promise<VietNoteCapture> {
+  if (!warmWorker) await prepareVietNote();
+  clearTimeout(warmTimer);
+  const worker = warmWorker ?? await prepareWorker();
+  if (worker === warmWorker) warmWorker = undefined;
+  const abortController = new AbortController();
+  let context: AudioContext | undefined;
+  let node: AudioWorkletNode | undefined;
+  let active = true;
+  let finishing = false;
+  function receive({ data }: MessageEvent<WorkerResult>) {
+    if (data.type === "transcript") onTranscript(data.final ?? "", data.partial ?? "");
+    if (data.type === "error" && !finishing) reportError();
+  }
+  function reportError() {
+    setVoiceStatus("stt:vietnote_local", "error");
+    onError();
+  }
+  function close(reuse: boolean) {
+    if (!active) return;
+    active = false;
+    abortController.abort();
+    worker.removeEventListener("message", receive);
+    worker.removeEventListener("error", reportError);
+    node?.port.close();
+    node?.disconnect();
+    void context?.close().catch(() => {});
+    if (reuse) keepWarm(worker);
+    else worker.terminate();
+  }
+  try {
+    context = new AudioContext();
+    await context.audioWorklet.addModule("/speech/vietnote-worklet.js");
+    await context.resume();
+    const channel = new MessageChannel();
+    const started = waitFor(worker, "started", 5000);
+    worker.postMessage({ type: "start" }, [channel.port1]);
+    await started;
+    node = new AudioWorkletNode(context, "vietnote-capture", { channelCount: 1, channelCountMode: "explicit" });
+    node.port.postMessage("connect", [channel.port2]);
+    node.onprocessorerror = reportError;
+    worker.addEventListener("message", receive);
+    worker.addEventListener("error", reportError);
+    const silence = context.createGain();
+    silence.gain.value = 0;
+    context.createMediaStreamSource(stream).connect(node).connect(silence).connect(context.destination);
+    setVoiceStatus("stt:vietnote_local", "ready");
+    return {
+      async finish() {
+        if (!active || finishing) return "";
+        finishing = true;
+        try {
+          const pending = waitFor(worker, "final", 8000, abortController.signal);
+          node?.port.postMessage("finish");
+          const result = await pending;
+          close(true);
+          return result.text ?? "";
+        } catch (error) {
+          if (active) setVoiceStatus("stt:vietnote_local", "error");
+          close(false);
+          throw error;
+        }
+      },
+      abort() { close(false); },
+    };
+  } catch (error) {
+    setVoiceStatus("stt:vietnote_local", "error");
+    close(false);
+    throw error;
+  }
+}
