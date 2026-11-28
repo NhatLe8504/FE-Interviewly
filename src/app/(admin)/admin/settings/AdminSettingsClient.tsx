@@ -52,7 +52,7 @@ export function AdminSettingsClient() {
   const [activeTab, setActiveTab] = useState("ai");
 
   const [form, setForm] = useState<SystemSettings>({
-    ai_model: "openai/gpt-oss-120b",
+    ai_model: "qwen/qwen3.8-27b",
     ai_temperature: 0.7,
     ai_max_tokens: 1500,
     ai_interviewer_persona: "",
@@ -244,9 +244,9 @@ export function AdminSettingsClient() {
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="openai/gpt-oss-120b">Groq: gpt-oss-120b (Khuyên dùng)</SelectItem>
+                          <SelectItem value="qwen/qwen3.8-27b">Groq: Qwen 3.8 27B (Khuyên dùng)</SelectItem>
+                          <SelectItem value="openai/gpt-oss-120b">Groq: gpt-oss-120b</SelectItem>
                           <SelectItem value="llama-3.3-70b-versatile">Groq: Llama 3.3 70B Versatile</SelectItem>
-                          <SelectItem value="qwen/qwen3.8-27b">Groq: Qwen 3.8 27B</SelectItem>
                           <SelectItem value="gpt-4o">OpenAI: GPT-4o Omni</SelectItem>
                           <SelectItem value="claude-3-5-sonnet-20241022">Anthropic: Claude 3.5 Sonnet</SelectItem>
                         </SelectContent>
