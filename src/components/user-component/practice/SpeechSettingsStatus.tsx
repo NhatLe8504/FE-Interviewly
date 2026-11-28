@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Activity, Download, RotateCcw } from "lucide-react";
 import { useI18n } from "@/context/I18nContext";
 import { voiceApi } from "@/services/voiceApi";
-import { getVoiceStatus, useVoiceStatus, type VoiceStatus } from "@/lib/speech/voiceStatus";
+import { getVoiceStatus, useVietNoteDownloadProgress, useVoiceStatus, type VoiceStatus } from "@/lib/speech/voiceStatus";
 import { checkVietNoteModel, prepareVietNote, requestVietNoteConsent, VIETNOTE } from "@/lib/speech/vietnote";
 import { useVoicePreferences } from "@/lib/speech/voicePreferences";
 import styles from "./VietNoteControls.module.css";
@@ -20,6 +20,7 @@ export function SpeechSettingsStatus({ language = "vi" }: { language?: string })
   const { locale } = useI18n();
   const vi = locale === "vi";
   const status = useVoiceStatus();
+  const downloadProgress = useVietNoteDownloadProgress();
   const { stt, previousStt } = useVoicePreferences();
   const [probe, setProbe] = useState(0);
   const [cloud, setCloud] = useState<{ voxelle?: VoiceStatus; vieneu?: VoiceStatus | "configured" }>({});
@@ -45,7 +46,7 @@ export function SpeechSettingsStatus({ language = "vi" }: { language?: string })
     checking: vi ? "Đang kiểm tra…" : "Checking…",
     consent: vi ? "Chờ xác nhận tải" : "Waiting for approval",
     deferred: vi ? "Chưa tải · đã chọn để sau" : "Download deferred",
-    downloading: vi ? "Đang tải model…" : "Downloading model…",
+    downloading: vi ? `Đang tải model (${downloadProgress.percent}%)` : `Downloading (${downloadProgress.percent}%)`,
     ready: vi ? "Sẵn sàng" : "Ready",
     error: vi ? "Lỗi · thử lại hoặc đổi bộ khác" : "Error · retry or switch",
     unavailable: vi ? "Không khả dụng" : "Unavailable",

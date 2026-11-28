@@ -1,14 +1,28 @@
 "use client";
 
 import { useEffect } from "react";
-import { Cpu, Download, X } from "lucide-react";
+import { AlertCircle, CheckCircle2, Cpu, Download, Loader2, RotateCcw, X } from "lucide-react";
 import { useI18n } from "@/context/I18nContext";
-import { acceptVietNoteDownload, checkVietNoteModel, declineVietNoteDownload } from "@/lib/speech/vietnote";
-import { useVoiceStatus } from "@/lib/speech/voiceStatus";
+import {
+  acceptVietNoteDownload,
+  checkVietNoteModel,
+  declineVietNoteDownload,
+  VIETNOTE_MODEL_TOTAL_BYTES,
+} from "@/lib/speech/vietnote";
+import {
+  dismissVietNoteDownloadProgress,
+  useVietNoteDownloadProgress,
+  useVoiceStatus,
+} from "@/lib/speech/voiceStatus";
+
+function formatMegabytes(bytes: number) {
+  return (bytes / (1024 * 1024)).toFixed(1);
+}
 
 export function VietNotePreload() {
   const { locale } = useI18n();
   const status = useVoiceStatus().model;
+  const progress = useVietNoteDownloadProgress();
   const vi = locale === "vi";
 
   useEffect(() => {
@@ -17,6 +31,177 @@ export function VietNotePreload() {
     document.addEventListener("visibilitychange", check);
     return () => document.removeEventListener("visibilitychange", check);
   }, []);
+
+  const showProgressToast =
+    status === "downloading" ||
+    (progress.phase === "ready" && status === "ready") ||
+    (progress.phase === "error" && status === "error");
+
+  if (showProgressToast) {
+    const isError = progress.phase === "error" && status === "error";
+    const isDone = progress.phase === "ready" && status === "ready";
+    const percent = isDone ? 100 : progress.percent;
+    const resolvedTotalBytes = progress.totalBytes || VIETNOTE_MODEL_TOTAL_BYTES;
+    const totalMb = formatMegabytes(resolvedTotalBytes);
+    const loadedMb = formatMegabytes(isDone ? resolvedTotalBytes : progress.loadedBytes);
+
+    return (
+      <aside
+        aria-live="polite"
+        aria-label={vi ? "Tiến trình tải model VietNote" : "VietNote model download progress"}
+        style={{
+          position: "fixed",
+          right: 20,
+          bottom: 20,
+          zIndex: 10050,
+          width: 320,
+          maxWidth: "calc(100vw - 32px)",
+          borderRadius: 16,
+          border: isError
+            ? "1px solid rgba(185, 28, 28, 0.24)"
+            : isDone
+            ? "1px solid rgba(21, 128, 61, 0.24)"
+            : "1px solid rgba(106, 72, 49, 0.16)",
+          background: "#ffffff",
+          boxShadow: "0 14px 36px rgba(33, 25, 20, 0.16)",
+          padding: "13px 15px",
+          display: "flex",
+          flexDirection: "column",
+          gap: 10,
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 9, minWidth: 0 }}>
+            <div
+              style={{
+                width: 30,
+                height: 30,
+                borderRadius: 8,
+                flexShrink: 0,
+                background: isError
+                  ? "rgba(220, 38, 38, 0.1)"
+                  : isDone
+                  ? "rgba(22, 163, 74, 0.12)"
+                  : "linear-gradient(135deg, #d98236 0%, #8b4513 100%)",
+                color: isError ? "#b91c1c" : isDone ? "#15803d" : "#ffffff",
+                display: "grid",
+                placeItems: "center",
+              }}
+            >
+              {isError ? (
+                <AlertCircle size={16} />
+              ) : isDone ? (
+                <CheckCircle2 size={16} />
+              ) : (
+                <Loader2 size={15} className="animate-spin" />
+              )}
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 13, fontWeight: 700, color: "#211914", lineHeight: 1.25 }}>
+                {isError
+                  ? (vi ? "Tải model VietNote thất bại" : "VietNote download failed")
+                  : isDone
+                  ? (vi ? "Model VietNote đã sẵn sàng" : "VietNote model ready")
+                  : (vi ? "Đang tải model VietNote..." : "Downloading VietNote model...")}
+              </div>
+              <div style={{ fontSize: 11.5, color: "rgba(45, 31, 23, 0.68)", marginTop: 2, fontVariantNumeric: "tabular-nums" }}>
+                {isError
+                  ? (vi ? "Kiểm tra kết nối rồi thử lại" : "Check your connection and retry")
+                  : `${loadedMb} / ${totalMb} MB`}
+              </div>
+            </div>
+          </div>
+
+          {isError ? (
+            <button
+              type="button"
+              aria-label={vi ? "Đóng" : "Close"}
+              onClick={dismissVietNoteDownloadProgress}
+              style={{
+                width: 26,
+                height: 26,
+                borderRadius: "50%",
+                border: "1px solid rgba(106, 72, 49, 0.14)",
+                background: "#faf7f2",
+                color: "#543a2a",
+                display: "grid",
+                placeItems: "center",
+                cursor: "pointer",
+                flexShrink: 0,
+              }}
+            >
+              <X size={13} />
+            </button>
+          ) : (
+            <span
+              style={{
+                fontSize: 13,
+                fontWeight: 800,
+                color: isDone ? "#15803d" : "#8b4513",
+                fontVariantNumeric: "tabular-nums",
+                flexShrink: 0,
+              }}
+            >
+              {percent}%
+            </span>
+          )}
+        </div>
+
+        {!isError && (
+          <div
+            role="progressbar"
+            aria-valuenow={percent}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            style={{
+              width: "100%",
+              height: 7,
+              borderRadius: 999,
+              background: "rgba(106, 72, 49, 0.12)",
+              overflow: "hidden",
+            }}
+          >
+            <div
+              style={{
+                width: `${percent}%`,
+                height: "100%",
+                borderRadius: 999,
+                background: isDone
+                  ? "linear-gradient(90deg, #16a34a 0%, #15803d 100%)"
+                  : "linear-gradient(90deg, #d98236 0%, #8b4513 100%)",
+                transition: "width 140ms ease-out",
+              }}
+            />
+          </div>
+        )}
+
+        {isError && (
+          <div style={{ display: "flex", justifyContent: "flex-end" }}>
+            <button
+              type="button"
+              onClick={() => { void acceptVietNoteDownload().catch(() => {}); }}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                padding: "6px 12px",
+                borderRadius: 8,
+                border: "none",
+                background: "linear-gradient(135deg, #211813 0%, #3a281e 100%)",
+                color: "#fffaf4",
+                fontSize: 12,
+                fontWeight: 700,
+                cursor: "pointer",
+              }}
+            >
+              <RotateCcw size={12} />
+              <span>{vi ? "Thử lại" : "Retry"}</span>
+            </button>
+          </div>
+        )}
+      </aside>
+    );
+  }
 
   if (status !== "consent") return null;
 

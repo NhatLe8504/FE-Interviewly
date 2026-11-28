@@ -1,13 +1,20 @@
 import manifest from "./vietnote-assets.json";
-import { getVoiceStatus, setVoiceStatus } from "./voiceStatus";
+import {
+  getVietNoteDownloadProgress,
+  getVoiceStatus,
+  setVietNoteDownloadProgress,
+  setVoiceStatus,
+} from "./voiceStatus";
 
 const assetRoot = `/speech/vietnote/${manifest.version}`;
 const cacheName = manifest.version;
 const modelFiles = Object.entries(manifest.files).map(([name, size]) => ({ url: `${assetRoot}/model/${name}`, size }));
+export const VIETNOTE_MODEL_TOTAL_BYTES = modelFiles.reduce((sum, file) => sum + file.size, 0);
 export const VIETNOTE = "vietnote_local";
 export const VIETNOTE_LOAD_ERROR = "Không thể chuẩn bị nhận diện VietNote trên thiết bị này.";
 
 let download: Promise<void> | undefined;
+let progressHideTimer: ReturnType<typeof setTimeout> | undefined;
 let consent: { resolve: () => void; reject: (error: Error) => void } | undefined;
 let consentTask: Promise<void> | undefined;
 let preflight: Promise<Worker> | undefined;
@@ -68,9 +75,42 @@ export function declineVietNoteDownload() {
 export function acceptVietNoteDownload() {
   setVoiceStatus("model", "downloading");
   download ??= (async () => {
+    clearTimeout(progressHideTimer);
     const cache = await caches.open(cacheName);
+    const loadedByUrl = new Map<string, number>();
+    let lastEmit = 0;
+
+    const emitProgress = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastEmit < 80) return;
+      lastEmit = now;
+      let loadedBytes = 0;
+      for (const value of loadedByUrl.values()) loadedBytes += value;
+      const clamped = Math.min(VIETNOTE_MODEL_TOTAL_BYTES, loadedBytes);
+      const percent = VIETNOTE_MODEL_TOTAL_BYTES > 0
+        ? Math.min(99, Math.floor((clamped / VIETNOTE_MODEL_TOTAL_BYTES) * 100))
+        : 0;
+      setVietNoteDownloadProgress({
+        loadedBytes: clamped,
+        totalBytes: VIETNOTE_MODEL_TOTAL_BYTES,
+        percent,
+        phase: "downloading",
+      });
+    };
+
+    setVietNoteDownloadProgress({
+      loadedBytes: 0,
+      totalBytes: VIETNOTE_MODEL_TOTAL_BYTES,
+      percent: 0,
+      phase: "downloading",
+    });
+
     const results = await Promise.allSettled(modelFiles.map(async ({ url, size }) => {
-      if (await cache.match(url)) return;
+      if (await cache.match(url)) {
+        loadedByUrl.set(url, size);
+        emitProgress(true);
+        return;
+      }
       const response = await fetch(url, { credentials: "omit", priority: "low", signal: AbortSignal.timeout(120_000) });
       if (!response.ok) throw new Error(`Download failed (${response.status}): ${url}`);
       const contentType = response.headers.get("content-type") || "";
@@ -80,14 +120,65 @@ export function acceptVietNoteDownload() {
       if (!encoding && length && Number(length) !== size) {
         throw new Error(`Unexpected asset size (${length} != ${size}) for ${url}`);
       }
-      await cache.put(url, response);
+
+      if (!response.body) {
+        await cache.put(url, response);
+        loadedByUrl.set(url, size);
+        emitProgress(true);
+        return;
+      }
+
+      const reader = response.body.getReader();
+      const chunks: BlobPart[] = [];
+      let received = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength > 0) {
+          chunks.push(new Uint8Array(value));
+          received += value.byteLength;
+          loadedByUrl.set(url, Math.min(size, received));
+          emitProgress();
+        }
+      }
+
+      const headers = new Headers(response.headers);
+      headers.delete("content-encoding");
+      if (received > 0) headers.set("content-length", String(received));
+      const cachedResponse = new Response(
+        new Blob(chunks, { type: contentType || "application/octet-stream" }),
+        { status: response.status, statusText: response.statusText, headers },
+      );
+      await cache.put(url, cachedResponse);
+      loadedByUrl.set(url, size);
+      emitProgress(true);
     }));
     if (results.some((result) => result.status === "rejected")) throw new Error(VIETNOTE_LOAD_ERROR);
+    setVietNoteDownloadProgress({
+      loadedBytes: VIETNOTE_MODEL_TOTAL_BYTES,
+      totalBytes: VIETNOTE_MODEL_TOTAL_BYTES,
+      percent: 100,
+      phase: "ready",
+    });
   })().then(() => {
     setVoiceStatus("model", "ready");
     finishConsent();
+    clearTimeout(progressHideTimer);
+    progressHideTimer = setTimeout(() => {
+      const current = getVietNoteDownloadProgress();
+      if (current.phase === "ready") {
+        setVietNoteDownloadProgress({ ...current, phase: "idle" });
+      }
+    }, 2600);
   }, (error: unknown) => {
     setVoiceStatus("model", "error");
+    const current = getVietNoteDownloadProgress();
+    setVietNoteDownloadProgress({
+      loadedBytes: current.loadedBytes,
+      totalBytes: current.totalBytes || VIETNOTE_MODEL_TOTAL_BYTES,
+      percent: current.percent,
+      phase: "error",
+    });
     finishConsent(error instanceof Error ? error : new Error(VIETNOTE_LOAD_ERROR));
     throw error;
   }).finally(() => {
