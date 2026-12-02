@@ -1,0 +1,40 @@
+services:
+  fe:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-https://interviewly.fuji.io.vn}
+        NEXT_PUBLIC_GOOGLE_CLIENT_ID: ${NEXT_PUBLIC_GOOGLE_CLIENT_ID:-}
+        NEXT_PUBLIC_PAYMENT_QR_BANK_CODE: ${NEXT_PUBLIC_PAYMENT_QR_BANK_CODE:-mb}
+        NEXT_PUBLIC_PAYMENT_QR_ACCOUNT_NUMBER: ${NEXT_PUBLIC_PAYMENT_QR_ACCOUNT_NUMBER:-9394441571}
+        NEXT_PUBLIC_PAYMENT_QR_ACCOUNT_NAME: ${NEXT_PUBLIC_PAYMENT_QR_ACCOUNT_NAME:-LE VAN NHAT}
+        NEXT_PUBLIC_PAYMENT_QR_TEMPLATE: ${NEXT_PUBLIC_PAYMENT_QR_TEMPLATE:-compact2}
+    image: interviewly-frontend:latest
+    container_name: interviewly-fe
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: ${PORT:-3000}
+      HOSTNAME: "0.0.0.0"
+      BACKEND_URL: ${BACKEND_URL:-http://interviewly-api:8000}
+      NODE_OPTIONS: "--max-old-space-size=1024"
+    ports:
+      - "${PORT:-3000}:3000"
+    mem_limit: 1280m
+    mem_reservation: 256m
+    cpus: "0.60"
+    cpu_shares: 512
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    networks:
+      - interviewly_net
+
+networks:
+  interviewly_net:
+    name: interviewly_net
+    external: true

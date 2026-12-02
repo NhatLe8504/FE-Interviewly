@@ -1,8 +1,7 @@
 FROM node:20-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm install
-
+RUN npm ci --legacy-peer-deps || npm install --legacy-peer-deps
 
 FROM node:20-alpine AS builder
 WORKDIR /app
@@ -25,6 +24,7 @@ ENV NEXT_PUBLIC_PAYMENT_QR_ACCOUNT_NAME=$NEXT_PUBLIC_PAYMENT_QR_ACCOUNT_NAME
 ENV NEXT_PUBLIC_PAYMENT_QR_TEMPLATE=$NEXT_PUBLIC_PAYMENT_QR_TEMPLATE
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV NODE_ENV=production
+ENV NODE_OPTIONS="--max-old-space-size=2048"
 
 RUN npm run build
 
@@ -35,12 +35,15 @@ ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
+ENV NODE_OPTIONS="--max-old-space-size=1024"
 
-COPY --from=builder /app/package.json ./package.json
 COPY --from=builder /app/public ./public
-COPY --from=builder /app/.next ./.next
-COPY --from=builder /app/node_modules ./node_modules
+COPY --from=builder /app/.next/standalone ./
+COPY --from=builder /app/.next/static ./.next/static
 
 EXPOSE 3000
 
-CMD ["npm", "start"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:3000/ >/dev/null || exit 1
+
+CMD ["node", "server.js"]

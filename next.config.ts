@@ -1,7 +1,13 @@
 import type { NextConfig } from "next";
 import { COMPANY_IMAGE_HOSTS } from "./src/lib/company-images";
 
+const BACKEND_URL =
+  process.env.BACKEND_URL ||
+  process.env.NEXT_PUBLIC_API_BASE_URL ||
+  "http://localhost:8000";
+
 const nextConfig: NextConfig = {
+  output: "standalone",
   reactStrictMode: true,
   typescript: {
     ignoreBuildErrors: true,
@@ -21,11 +27,11 @@ const nextConfig: NextConfig = {
     return [
       {
         source: "/api/:path*",
-        destination: "http://localhost:8000/api/:path*",
+        destination: `${BACKEND_URL}/api/:path*`,
       },
       {
         source: "/health",
-        destination: "http://localhost:8000/health",
+        destination: `${BACKEND_URL}/health`,
       },
     ];
   },
