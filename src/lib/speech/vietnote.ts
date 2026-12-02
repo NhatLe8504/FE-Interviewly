@@ -11,7 +11,7 @@ const cacheName = manifest.version;
 const modelFiles = Object.entries(manifest.files).map(([name, size]) => ({ url: `${assetRoot}/model/${name}`, size }));
 export const VIETNOTE_MODEL_TOTAL_BYTES = modelFiles.reduce((sum, file) => sum + file.size, 0);
 export const VIETNOTE = "vietnote_local";
-export const VIETNOTE_LOAD_ERROR = "Không thể chuẩn bị nhận diện VietNote trên thiết bị này.";
+export const VIETNOTE_LOAD_ERROR = "Không thể chuẩn bị model Interviewly trên thiết bị này.";
 
 let download: Promise<void> | undefined;
 let progressHideTimer: ReturnType<typeof setTimeout> | undefined;

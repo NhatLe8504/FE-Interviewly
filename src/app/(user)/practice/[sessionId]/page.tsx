@@ -586,7 +586,7 @@ export default function InterviewRoomPage({
       clearVietNote();
       setPreferredStt(newEngineId);
       const label = newEngineId === VIETNOTE
-        ? (locale === "vi" ? "VietNote — Nhận diện trên thiết bị" : "VietNote — On-device recognition")
+        ? (locale === "vi" ? "Interviewly — Nhận diện trên thiết bị" : "Interviewly — On-device recognition")
         : (item?.name || "Web Speech API (Trình duyệt)");
       toast({
         title: "Đã đổi bộ nhận diện giọng nói",
@@ -1908,7 +1908,7 @@ function changeInterviewLanguage(code: string) {
                     { id: "whisper_pro", name: "Whisper Cloud AI (Đa âm sắc)", is_locked: false },
                   ]), ...(language === "vi" ? [{
                     id: VIETNOTE,
-                    name: locale === "vi" ? "VietNote — Nhận diện trên thiết bị" : "VietNote — On-device recognition",
+                    name: locale === "vi" ? "Interviewly — Nhận diện trên thiết bị" : "Interviewly — On-device recognition",
                   }] : [])].map((eng) => ({
                     value: eng.id,
                     label: eng.name,
@@ -1917,7 +1917,7 @@ function changeInterviewLanguage(code: string) {
                 />
                 <p className={styles.settingsHelper}>
                   {selectedSttEngine === VIETNOTE
-                    ? "VietNote: Nhận diện tiếng Việt trực tiếp trên thiết bị, ổn định trên mọi trình duyệt."
+                    ? "Interviewly: Nhận diện tiếng Việt trực tiếp trên thiết bị, ổn định trên mọi trình duyệt."
                     : selectedSttEngine === "whisper_pro"
                     ? "Whisper Cloud AI: Độ chính xác cao với nhiều thuật ngữ chuyên ngành."
                     : "Web Speech API: Nhận diện nhanh tích hợp sẵn trên trình duyệt Chrome/Edge."}

@@ -56,8 +56,8 @@ export function SpeechSettingsStatus({ language = "vi" }: { language?: string })
   };
 
   const rows = [
-    ["Model VietNote", status.model],
-    [`STT · VietNote${selected === VIETNOTE ? (vi ? " (đang chọn)" : " (selected)") : ""}`, status[`stt:${VIETNOTE}`] ?? (status.model === "ready" ? "unchecked" : status.model)],
+    ["Model Interviewly", status.model],
+    [`STT · Interviewly${selected === VIETNOTE ? (vi ? " (đang chọn)" : " (selected)") : ""}`, status[`stt:${VIETNOTE}`] ?? (status.model === "ready" ? "unchecked" : status.model)],
     ["STT · Web Speech", status["stt:browser_speech"] ?? browserStt],
     ...(selected === "whisper_pro" ? [["STT · Whisper", "unavailable"] as const] : []),
     ["TTS · Voxelle", status["tts:voxelle"] === "error" ? "error" : cloud.voxelle],
@@ -95,7 +95,7 @@ export function SpeechSettingsStatus({ language = "vi" }: { language?: string })
         {status.model !== "ready" && status.model !== "unavailable" && status.model !== "downloading" && (
           <button type="button" className={styles.btnPrimaryWarm} onClick={requestVietNoteConsent}>
             <Download size={13} />
-            <span>{vi ? "Tải model VietNote" : "Download VietNote model"}</span>
+            <span>{vi ? "Tải model Interviewly" : "Download Interviewly model"}</span>
           </button>
         )}
         <button type="button" className={styles.btnSecondaryCrisp} onClick={retry}>

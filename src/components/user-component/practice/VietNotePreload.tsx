@@ -48,7 +48,7 @@ export function VietNotePreload() {
     return (
       <aside
         aria-live="polite"
-        aria-label={vi ? "Tiến trình tải model VietNote" : "VietNote model download progress"}
+        aria-label={vi ? "Tiến trình tải model Interviewly" : "Interviewly model download progress"}
         style={{
           position: "fixed",
           right: 20,
@@ -99,10 +99,10 @@ export function VietNotePreload() {
             <div style={{ minWidth: 0 }}>
               <div style={{ fontSize: 13, fontWeight: 700, color: "#211914", lineHeight: 1.25 }}>
                 {isError
-                  ? (vi ? "Tải model VietNote thất bại" : "VietNote download failed")
+                  ? (vi ? "Tải model Interviewly thất bại" : "Interviewly model download failed")
                   : isDone
-                  ? (vi ? "Model VietNote đã sẵn sàng" : "VietNote model ready")
-                  : (vi ? "Đang tải model VietNote..." : "Downloading VietNote model...")}
+                  ? (vi ? "Model Interviewly đã sẵn sàng" : "Interviewly model ready")
+                  : (vi ? "Đang tải model Interviewly..." : "Downloading Interviewly model...")}
               </div>
               <div style={{ fontSize: 11.5, color: "rgba(45, 31, 23, 0.68)", marginTop: 2, fontVariantNumeric: "tabular-nums" }}>
                 {isError
@@ -266,7 +266,7 @@ export function VietNotePreload() {
               id="vietnote-preload-title"
               style={{ margin: 0, fontSize: 15, fontWeight: 750, color: "#211914" }}
             >
-              {vi ? "Tải model nhận diện VietNote?" : "Download the VietNote speech model?"}
+              {vi ? "Tải model nhận diện Interviewly?" : "Download the Interviewly speech model?"}
             </h2>
           </div>
           <button

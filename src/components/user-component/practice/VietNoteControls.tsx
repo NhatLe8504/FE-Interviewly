@@ -24,7 +24,7 @@ export function VietNoteChoice({ language, disabled }: { language: string; disab
           disabled={disabled}
           onChange={(event) => setPreferredStt(event.target.checked ? VIETNOTE : previousStt)}
         />
-        <span>{locale === "vi" ? "VietNote — Nhận diện trên thiết bị" : "VietNote — On-device recognition"}</span>
+        <span>{locale === "vi" ? "Interviewly — Nhận diện trên thiết bị" : "Interviewly — On-device recognition"}</span>
       </span>
       <span className={styles.choiceBadge}>
         <Cpu size={11} />
@@ -49,7 +49,7 @@ export function VietNoteStatus({ state, onRetry, onType, onSwitch }: {
     return (
       <div role="status" className={styles.statusLoading}>
         <Loader2 size={16} className={styles.statusSpinner} />
-        <span>{vi ? "Đang chuẩn bị nhận diện giọng nói VietNote…" : "Preparing VietNote speech recognition…"}</span>
+        <span>{vi ? "Đang chuẩn bị nhận diện giọng nói Interviewly…" : "Preparing Interviewly speech recognition…"}</span>
       </div>
     );
   }
@@ -64,8 +64,8 @@ export function VietNoteStatus({ state, onRetry, onType, onSwitch }: {
         <div className={styles.statusCopy}>
           <span className={styles.statusTitle}>
             {isDeferred
-              ? (vi ? "Chưa tải model VietNote" : "VietNote model not downloaded")
-              : (vi ? "VietNote chưa sẵn sàng" : "VietNote is unavailable")}
+              ? (vi ? "Chưa tải model Interviewly" : "Interviewly model not downloaded")
+              : (vi ? "Model Interviewly chưa sẵn sàng" : "Interviewly model is unavailable")}
           </span>
           <p role="alert" className={styles.statusMessage}>
             {isDeferred
