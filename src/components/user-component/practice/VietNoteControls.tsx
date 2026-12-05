@@ -1,9 +1,9 @@
 "use client";
 
-import { AlertCircle, ArrowRightLeft, Cpu, Keyboard, Loader2, RotateCcw } from "lucide-react";
+import { AlertCircle, ArrowRightLeft, Cpu, Keyboard, Loader2, RotateCcw, Trash2 } from "lucide-react";
 import { useI18n } from "@/context/I18nContext";
 import { setPreferredStt, useVoicePreferences } from "@/lib/speech/voicePreferences";
-import { requestVietNoteConsent, VIETNOTE } from "@/lib/speech/vietnote";
+import { requestVietNoteConsent, resetAndRedownloadVietNoteModel, VIETNOTE } from "@/lib/speech/vietnote";
 import { useVoiceStatus } from "@/lib/speech/voiceStatus";
 import styles from "./VietNoteControls.module.css";
 
@@ -90,6 +90,20 @@ export function VietNoteStatus({ state, onRetry, onType, onSwitch }: {
           <RotateCcw size={13} />
           <span>{vi ? "Thử lại" : "Retry"}</span>
         </button>
+        {!isDeferred && (
+          <button
+            type="button"
+            className={styles.btnSecondaryCrisp}
+            onClick={() => {
+              void resetAndRedownloadVietNoteModel()
+                .then(() => { onRetry(); })
+                .catch(() => {});
+            }}
+          >
+            <Trash2 size={13} />
+            <span>{vi ? "Xóa cache & tải lại" : "Clear cache & redownload"}</span>
+          </button>
+        )}
         <button
           type="button"
           className={styles.btnSecondaryCrisp}

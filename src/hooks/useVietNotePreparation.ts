@@ -17,7 +17,8 @@ export function useVietNotePreparation() {
       if (id !== attempt.current) return false;
       setState("idle");
       return true;
-    } catch {
+    } catch (error) {
+      console.warn("[VietNote] Preparation failed:", error);
       if (id === attempt.current) setState("error");
       return false;
     }

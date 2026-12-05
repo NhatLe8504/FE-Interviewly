@@ -8,6 +8,9 @@ import {
 
 const assetRoot = `/speech/vietnote/${manifest.version}`;
 const cacheName = manifest.version;
+const CACHE_MATCH_OPTIONS: CacheQueryOptions = { ignoreSearch: true, ignoreVary: true };
+const DOWNLOAD_TIMEOUT_MS = 300_000;
+const WORKER_READY_TIMEOUT_MS = 90_000;
 const modelFiles = Object.entries(manifest.files).map(([name, size]) => ({ url: `${assetRoot}/model/${name}`, size }));
 export const VIETNOTE_MODEL_TOTAL_BYTES = modelFiles.reduce((sum, file) => sum + file.size, 0);
 export const VIETNOTE = "vietnote_local";
@@ -37,8 +40,35 @@ function supportsVietNote() {
 
 async function hasVietNoteModel() {
   const cache = await caches.open(cacheName);
-  const matches = await Promise.all(modelFiles.map(({ url }) => cache.match(url)));
+  const matches = await Promise.all(modelFiles.map(({ url }) => cache.match(url, CACHE_MATCH_OPTIONS)));
   return matches.every(Boolean);
+}
+
+export async function clearVietNoteCache() {
+  releasePreparedVietNote();
+  if ("caches" in window) {
+    try {
+      const names = await caches.keys();
+      await Promise.all(
+        names
+          .filter((name) => name === cacheName || name.startsWith("vietnote-"))
+          .map((name) => caches.delete(name)),
+      );
+    } catch (err) {
+      console.warn("[VietNote] Failed to clear model cache:", err);
+    }
+  }
+  setVietNoteDownloadProgress({
+    loadedBytes: 0,
+    totalBytes: VIETNOTE_MODEL_TOTAL_BYTES,
+    percent: 0,
+    phase: "idle",
+  });
+}
+
+export async function resetAndRedownloadVietNoteModel() {
+  await clearVietNoteCache();
+  return acceptVietNoteDownload();
 }
 
 export async function checkVietNoteModel(prompt = false) {
@@ -105,55 +135,97 @@ export function acceptVietNoteDownload() {
       phase: "downloading",
     });
 
-    const results = await Promise.allSettled(modelFiles.map(async ({ url, size }) => {
-      if (await cache.match(url)) {
-        loadedByUrl.set(url, size);
-        emitProgress(true);
-        return;
-      }
-      const response = await fetch(url, { credentials: "omit", priority: "low", signal: AbortSignal.timeout(120_000) });
-      if (!response.ok) throw new Error(`Download failed (${response.status}): ${url}`);
-      const contentType = response.headers.get("content-type") || "";
-      if (contentType.includes("text/html")) throw new Error(`Invalid asset content-type for ${url}`);
-      const length = response.headers.get("content-length");
-      const encoding = response.headers.get("content-encoding");
-      if (!encoding && length && Number(length) !== size) {
-        throw new Error(`Unexpected asset size (${length} != ${size}) for ${url}`);
-      }
-
-      if (!response.body) {
-        await cache.put(url, response);
+    const downloadSingleFile = async (url: string, size: number) => {
+      if (await cache.match(url, CACHE_MATCH_OPTIONS)) {
         loadedByUrl.set(url, size);
         emitProgress(true);
         return;
       }
 
-      const reader = response.body.getReader();
-      const chunks: BlobPart[] = [];
-      let received = 0;
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value && value.byteLength > 0) {
-          chunks.push(new Uint8Array(value));
-          received += value.byteLength;
-          loadedByUrl.set(url, Math.min(size, received));
-          emitProgress();
+      let lastError: unknown;
+      for (let attempt = 1; attempt <= 2; attempt += 1) {
+        try {
+          const response = await fetch(url, {
+            credentials: "omit",
+            signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
+          });
+          if (!response.ok) throw new Error(`Download failed (${response.status}): ${url}`);
+          const contentType = response.headers.get("content-type") || "";
+          if (contentType.includes("text/html")) throw new Error(`Invalid asset content-type for ${url}`);
+          const length = response.headers.get("content-length");
+          const encoding = response.headers.get("content-encoding");
+          if (!encoding && length && Number(length) !== size) {
+            throw new Error(`Unexpected asset size (${length} != ${size}) for ${url}`);
+          }
+
+          if (!response.body) {
+            const headers = new Headers(response.headers);
+            headers.delete("content-encoding");
+            headers.delete("vary");
+            const blob = await response.blob();
+            if (blob.size === 0) throw new Error(`Empty asset body for ${url}`);
+            headers.set("content-length", String(blob.size));
+            await cache.put(
+              url,
+              new Response(blob, { status: response.status, statusText: response.statusText, headers }),
+            );
+            loadedByUrl.set(url, size);
+            emitProgress(true);
+            return;
+          }
+
+          const reader = response.body.getReader();
+          const chunks: BlobPart[] = [];
+          let received = 0;
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value && value.byteLength > 0) {
+              chunks.push(new Uint8Array(value));
+              received += value.byteLength;
+              loadedByUrl.set(url, Math.min(size, received));
+              emitProgress();
+            }
+          }
+
+          if (received === 0) throw new Error(`Empty streamed body for ${url}`);
+          if (!encoding && received !== size) {
+            throw new Error(`Incomplete download (${received} != ${size}) for ${url}`);
+          }
+
+          const headers = new Headers(response.headers);
+          headers.delete("content-encoding");
+          headers.delete("vary");
+          headers.set("content-length", String(received));
+          const cachedResponse = new Response(
+            new Blob(chunks, { type: contentType || "application/octet-stream" }),
+            { status: response.status, statusText: response.statusText, headers },
+          );
+          await cache.put(url, cachedResponse);
+          loadedByUrl.set(url, size);
+          emitProgress(true);
+          return;
+        } catch (err) {
+          lastError = err;
+          loadedByUrl.set(url, 0);
+          emitProgress(true);
+          if (attempt < 2) {
+            console.warn(`[VietNote] Retry ${attempt} for ${url}:`, err);
+            await new Promise((r) => setTimeout(r, 1000));
+          }
         }
       }
+      throw lastError instanceof Error ? lastError : new Error(`Download failed for ${url}`);
+    };
 
-      const headers = new Headers(response.headers);
-      headers.delete("content-encoding");
-      if (received > 0) headers.set("content-length", String(received));
-      const cachedResponse = new Response(
-        new Blob(chunks, { type: contentType || "application/octet-stream" }),
-        { status: response.status, statusText: response.statusText, headers },
-      );
-      await cache.put(url, cachedResponse);
-      loadedByUrl.set(url, size);
-      emitProgress(true);
-    }));
-    if (results.some((result) => result.status === "rejected")) throw new Error(VIETNOTE_LOAD_ERROR);
+    const results = await Promise.allSettled(
+      modelFiles.map(({ url, size }) => downloadSingleFile(url, size)),
+    );
+    const rejected = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");
+    if (rejected.length > 0) {
+      console.warn("[VietNote] Model download failed:", rejected.map((r) => r.reason));
+      throw new Error(VIETNOTE_LOAD_ERROR);
+    }
     setVietNoteDownloadProgress({
       loadedBytes: VIETNOTE_MODEL_TOTAL_BYTES,
       totalBytes: VIETNOTE_MODEL_TOTAL_BYTES,
@@ -263,7 +335,7 @@ function keepWarm(worker: Worker) {
 async function prepareWorker(signal?: AbortSignal) {
   const worker = new Worker("/speech/vietnote-worker.js", { type: "module" });
   try {
-    const ready = waitFor(worker, "ready", 45_000, signal);
+    const ready = waitFor(worker, "ready", WORKER_READY_TIMEOUT_MS, signal);
     worker.postMessage({
       type: "init",
       runtime: `${assetRoot}/runtime/index.js`,
@@ -274,6 +346,11 @@ async function prepareWorker(signal?: AbortSignal) {
     return worker;
   } catch (error) {
     worker.terminate();
+    // If cached files were missing/corrupted, invalidate cache so next retry downloads cleanly.
+    if (!signal?.aborted && "caches" in window) {
+      void caches.delete(cacheName).catch(() => {});
+      setVoiceStatus("model", "error");
+    }
     throw error;
   }
 }

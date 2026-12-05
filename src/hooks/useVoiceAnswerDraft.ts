@@ -409,10 +409,22 @@ export function useVoiceAnswerDraft(options: VoiceDraftOptions) {
       recognitionRef.current?.abort();
       recognitionRef.current = null;
       releaseAudio();
-      const denied = cause instanceof DOMException && cause.name === "NotAllowedError";
+      const domErrorName = cause instanceof DOMException ? cause.name : "";
+      const denied = domErrorName === "NotAllowedError";
+      const isMicDeviceError =
+        denied ||
+        domErrorName === "NotFoundError" ||
+        domErrorName === "NotReadableError" ||
+        domErrorName === "OverconstrainedError";
       if (!localOnly || denied) setVoiceStatus(localOnly ? "stt:vietnote_local" : "stt:browser_speech", "error");
-      if (localOnly) current.onVietNoteError?.();
-      setError(denied ? "Micro bị từ chối. Hãy cấp quyền micro hoặc chuyển sang nhập văn bản." : "Không thể bắt đầu thu âm. Kiểm tra micro và thử lại.");
+      if (localOnly && !isMicDeviceError) current.onVietNoteError?.();
+      setError(
+        denied
+          ? "Micro bị từ chối. Hãy cấp quyền micro hoặc chuyển sang nhập văn bản."
+          : isMicDeviceError
+            ? "Không tìm thấy hoặc không thể truy cập micro. Hãy kiểm tra thiết bị thu âm rồi thử lại."
+            : "Không thể bắt đầu thu âm. Kiểm tra micro và thử lại.",
+      );
       updateState(audioUrlRef.current ? "review" : "idle");
     }
   }, [clearAudioUrl, discard, releaseAudio, updateState]);

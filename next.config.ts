@@ -18,10 +18,16 @@ const nextConfig: NextConfig = {
     maximumRedirects: 0,
   },
   async headers() {
-    return [{
-      source: "/brand-icons/:path*",
-      headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
-    }];
+    return [
+      {
+        source: "/brand-icons/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
+      },
+      {
+        source: "/speech/vietnote/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
+      },
+    ];
   },
   async rewrites() {
     return [

@@ -51,7 +51,7 @@ self.onmessage = async ({ data, ports }) => {
       const cache = await caches.open(data.cacheName);
       const module = await initASRModule();
       for (const url of data.files) {
-        const response = await cache.match(url, { ignoreSearch: true });
+        const response = await cache.match(url, { ignoreSearch: true, ignoreVary: true });
         if (!response) throw new Error(`Model file missing in cache: ${url}`);
         const name = url.slice(url.lastIndexOf("/") + 1);
         module.FS_createDataFile("/", name, new Uint8Array(await response.arrayBuffer()), true, false, true);

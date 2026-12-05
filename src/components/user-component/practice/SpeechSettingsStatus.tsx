@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Activity, Download, RotateCcw } from "lucide-react";
+import { Activity, Download, RotateCcw, Trash2 } from "lucide-react";
 import { useI18n } from "@/context/I18nContext";
 import { voiceApi } from "@/services/voiceApi";
 import { getVoiceStatus, useVietNoteDownloadProgress, useVoiceStatus, type VoiceStatus } from "@/lib/speech/voiceStatus";
-import { checkVietNoteModel, prepareVietNote, requestVietNoteConsent, VIETNOTE } from "@/lib/speech/vietnote";
+import { checkVietNoteModel, prepareVietNote, requestVietNoteConsent, resetAndRedownloadVietNoteModel, VIETNOTE } from "@/lib/speech/vietnote";
 import { useVoicePreferences } from "@/lib/speech/voicePreferences";
 import styles from "./VietNoteControls.module.css";
 
@@ -96,6 +96,20 @@ export function SpeechSettingsStatus({ language = "vi" }: { language?: string })
           <button type="button" className={styles.btnPrimaryWarm} onClick={requestVietNoteConsent}>
             <Download size={13} />
             <span>{vi ? "Tải model Interviewly" : "Download Interviewly model"}</span>
+          </button>
+        )}
+        {(status.model === "ready" || status.model === "error") && (
+          <button
+            type="button"
+            className={styles.btnSecondaryCrisp}
+            onClick={() => {
+              void resetAndRedownloadVietNoteModel()
+                .then(() => { setProbe((value) => value + 1); })
+                .catch(() => {});
+            }}
+          >
+            <Trash2 size={13} />
+            <span>{vi ? "Xóa cache & tải lại" : "Clear cache & redownload"}</span>
           </button>
         )}
         <button type="button" className={styles.btnSecondaryCrisp} onClick={retry}>
