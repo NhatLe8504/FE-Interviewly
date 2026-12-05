@@ -268,10 +268,6 @@ export function JDInterviewWorkspace() {
     setIsCancelling(true);
     setErrorMessage(null);
     try {
-      if (pollingRef.current) {
-        clearInterval(pollingRef.current);
-        pollingRef.current = null;
-      }
       await jdInterviewApi.cancelJob(targetJobId);
       setJobId(null);
       setJobState(null);
