@@ -237,6 +237,13 @@ export const jdInterviewApi = {
     });
   },
 
+  cancelJob: async (jobId: string): Promise<{ status: string; job_id: string; message: string }> => {
+    return request<{ status: string; job_id: string; message: string }>(
+      `/api/v1/interviews/from-jd/jobs/${encodeURIComponent(jobId)}`,
+      { method: "DELETE" }
+    );
+  },
+
   getMyJobs: async (limit = 30, offset = 0): Promise<JDJobSummary[]> => {
     return request<JDJobSummary[]>(`/api/v1/interviews/from-jd/my-jobs?limit=${limit}&offset=${offset}`, {
       method: "GET",

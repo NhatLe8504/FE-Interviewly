@@ -96,6 +96,7 @@ export function JDInterviewWorkspace() {
   const [jobState, setJobState] = useState<JDJobStatusResponse | null>(null);
   const [clockNow, setClockNow] = useState(() => Date.now());
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isCancelling, setIsCancelling] = useState(false);
   const [isStartingSession, setIsStartingSession] = useState(false);
   const vietNote = useVietNotePreparation();
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -258,6 +259,28 @@ export function JDInterviewWorkspace() {
       setErrorMessage(err?.message || "Không thể cập nhật thông tin vai trò tuyển dụng.");
     } finally {
       setIsSubmittingReview(false);
+    }
+  };
+
+  const handleCancelJob = async () => {
+    const targetJobId = jobState?.job_id || jobId;
+    if (!targetJobId || isCancelling) return;
+    setIsCancelling(true);
+    setErrorMessage(null);
+    try {
+      if (pollingRef.current) {
+        clearInterval(pollingRef.current);
+        pollingRef.current = null;
+      }
+      await jdInterviewApi.cancelJob(targetJobId);
+      setJobId(null);
+      setJobState(null);
+      setIsEditingContext(false);
+      router.replace("/practice/new");
+    } catch (err: any) {
+      setErrorMessage(err?.message || "Không thể hủy tiến trình chuẩn bị bộ đề.");
+    } finally {
+      setIsCancelling(false);
     }
   };
 
@@ -689,19 +712,41 @@ export function JDInterviewWorkspace() {
               </div>
             </div>
 
-            {jobState.status === "COMPLETED" ? (
-              <span className={`${styles.progressStatus} ${styles.statusReady}`}>
-                <CheckCircle2 className="size-3.5" /> Hoàn thành
-              </span>
-            ) : jobState.status === "FAILED" ? (
-              <span className={`${styles.progressStatus} text-rose-600 bg-rose-500/10`}>
-                <AlertTriangle className="size-3.5" /> Không đạt
-              </span>
-            ) : (
-              <span className={styles.progressStatus}>
-                <Loader2 className="size-3.5 animate-spin" /> Đang xử lý
-              </span>
-            )}
+            <div className="flex items-center gap-2 flex-wrap">
+              {jobState.status === "COMPLETED" ? (
+                <span className={`${styles.progressStatus} ${styles.statusReady}`}>
+                  <CheckCircle2 className="size-3.5" /> Hoàn thành
+                </span>
+              ) : jobState.status === "FAILED" ? (
+                <span className={`${styles.progressStatus} text-rose-600 bg-rose-500/10`}>
+                  <AlertTriangle className="size-3.5" /> Không đạt
+                </span>
+              ) : (
+                <span className={styles.progressStatus}>
+                  <Loader2 className="size-3.5 animate-spin" /> Đang xử lý
+                </span>
+              )}
+
+              {jobState.status !== "COMPLETED" && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isCancelling}
+                  onClick={handleCancelJob}
+                  className="h-8 border-rose-300 text-rose-700 hover:bg-rose-50 dark:border-rose-800 dark:text-rose-300 dark:hover:bg-rose-950/40"
+                >
+                  {isCancelling ? (
+                    <>
+                      <Loader2 className="size-3.5 animate-spin" />
+                      <span>Đang hủy...</span>
+                    </>
+                  ) : (
+                    <span>Hủy chuẩn bị</span>
+                  )}
+                </Button>
+              )}
+            </div>
           </div>
 
           {isGenerating && elapsedTime !== null && (
