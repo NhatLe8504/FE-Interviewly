@@ -120,7 +120,7 @@ export function JDInterviewWorkspace() {
     if (jobState?.status === "COMPLETED" || jobState?.status === "needs_review" || jobState?.status === "FAILED") return;
 
     let isStopped = false;
-    const interval = setInterval(async () => {
+    const fetchStatus = async () => {
       if (isStopped) return;
       try {
         const res = await jdInterviewApi.getJobStatus(jobId);
@@ -132,8 +132,10 @@ export function JDInterviewWorkspace() {
             setSelectedVariantId(res.result.selected_variant_id);
           }
           if (res.status === "needs_review" || res.status === "COMPLETED") {
+            const validLevels = ["intern", "fresher", "junior", "mid", "senior", "lead"];
+            const rawLevel = (res.result.seniority || "").toLowerCase();
             setEditRoleTitle(res.result.role || "");
-            setEditSeniority(res.result.seniority || "junior");
+            setEditSeniority(validLevels.includes(rawLevel) ? rawLevel : "junior");
             setEditIndustry(res.result.industry || "");
             setEditProfessionalDomain(res.result.professional_domain || res.result.context?.professional_domain || res.result.industry || "");
           }
@@ -166,6 +168,11 @@ export function JDInterviewWorkspace() {
           setErrorMessage("Bạn chưa đăng nhập hoặc không có quyền xem tiến trình phân tích JD này.");
         }
       }
+    };
+
+    void fetchStatus();
+    const interval = setInterval(() => {
+      void fetchStatus();
     }, 1200);
 
     return () => {
@@ -610,10 +617,10 @@ export function JDInterviewWorkspace() {
             <AlertTriangle className="size-6 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
             <div className="space-y-1">
               <h3 className="font-bold text-base text-amber-900 dark:text-amber-200">
-                Xác nhận thông tin vai trò phỏng vấn
+                Xác nhận thông tin vai trò phỏng vấn (trước khi sinh câu hỏi)
               </h3>
               <p className="text-xs text-amber-800 dark:text-amber-300 leading-relaxed">
-                Kiểm tra chuyên môn của vị trí và lĩnh vực doanh nghiệp. Chuyên môn quyết định bộ câu hỏi; lĩnh vực công ty chỉ là bối cảnh.
+                Kiểm tra chuyên môn của vị trí, cấp độ và lĩnh vực doanh nghiệp. Sau khi bạn xác nhận, AI mới bắt đầu sinh bộ 25 câu hỏi phù hợp.
               </p>
             </div>
           </div>
@@ -671,11 +678,29 @@ export function JDInterviewWorkspace() {
             </div>
           </div>
 
-          <div className="flex justify-end pt-2">
+          <div className="flex justify-end items-center gap-2 pt-2">
+            {jobState?.status === "needs_review" && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isCancelling || isSubmittingReview}
+                onClick={handleCancelJob}
+                className="border-rose-300 text-rose-700 hover:bg-rose-50 dark:border-rose-800 dark:text-rose-300 dark:hover:bg-rose-950/40"
+              >
+                {isCancelling ? (
+                  <>
+                    <Loader2 className="size-4 animate-spin" />
+                    <span>Đang hủy...</span>
+                  </>
+                ) : (
+                  <span>Hủy chuẩn bị</span>
+                )}
+              </Button>
+            )}
             <Button
               type="button"
               variant="home-primary"
-              disabled={isSubmittingReview || !editRoleTitle.trim()}
+              disabled={isSubmittingReview || isCancelling || !editRoleTitle.trim()}
               onClick={handleConfirmReview}
             >
               {isSubmittingReview ? (
