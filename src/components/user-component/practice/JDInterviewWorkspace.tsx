@@ -114,6 +114,20 @@ export function JDInterviewWorkspace() {
   const [activeStageFilter, setActiveStageFilter] = useState<"all" | "warmup" | "technical" | "closing">("all");
   const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
 
+  const syncEditFieldsFromResult = React.useCallback((res: JDJobStatusResponse) => {
+    if (!res.result) return;
+    if (res.status === "needs_review" || res.status === "COMPLETED") {
+      const validLevels = ["intern", "fresher", "junior", "mid", "senior", "lead"];
+      const rawLevel = (res.result.seniority || "").toLowerCase();
+      setEditRoleTitle(res.result.role || "");
+      setEditSeniority(validLevels.includes(rawLevel) ? rawLevel : "junior");
+      setEditIndustry(res.result.industry || res.result.context?.industry || "");
+      setEditProfessionalDomain(
+        res.result.professional_domain || res.result.context?.professional_domain || res.result.industry || ""
+      );
+    }
+  }, []);
+
   // Status Polling Effect
   useEffect(() => {
     if (!jobId) return;
@@ -131,14 +145,7 @@ export function JDInterviewWorkspace() {
           if (res.result.selected_variant_id && !selectedVariantId) {
             setSelectedVariantId(res.result.selected_variant_id);
           }
-          if (res.status === "needs_review" || res.status === "COMPLETED") {
-            const validLevels = ["intern", "fresher", "junior", "mid", "senior", "lead"];
-            const rawLevel = (res.result.seniority || "").toLowerCase();
-            setEditRoleTitle(res.result.role || "");
-            setEditSeniority(validLevels.includes(rawLevel) ? rawLevel : "junior");
-            setEditIndustry(res.result.industry || "");
-            setEditProfessionalDomain(res.result.professional_domain || res.result.context?.professional_domain || res.result.industry || "");
-          }
+          syncEditFieldsFromResult(res);
         }
 
         if (res.status === "FAILED") {
@@ -179,14 +186,17 @@ export function JDInterviewWorkspace() {
       isStopped = true;
       clearInterval(interval);
     };
-  }, [jobId, jobState?.status, router, selectedVariantId]);
+  }, [jobId, jobState?.status, router, selectedVariantId, syncEditFieldsFromResult]);
 
   useEffect(() => {
     if (!jobId) return;
     const controller = new AbortController();
     void subscribeJDProgress(jobId, controller.signal, (progress) => {
       if (progress.status === "COMPLETED" || progress.status === "needs_review" || progress.status === "FAILED") {
-        void jdInterviewApi.getJobStatus(jobId).then(setJobState).catch(() => {});
+        void jdInterviewApi.getJobStatus(jobId).then((res) => {
+          setJobState(res);
+          syncEditFieldsFromResult(res);
+        }).catch(() => {});
       } else {
         setJobState((previous) => previous ? { ...previous, ...progress, result: null } : {
           job_id: jobId, status: progress.status || "PENDING", stage: progress.stage || "Đang xử lý...",
@@ -197,7 +207,7 @@ export function JDInterviewWorkspace() {
       if (!controller.signal.aborted) console.warn("JD progress stream unavailable; polling continues", error);
     });
     return () => controller.abort();
-  }, [jobId]);
+  }, [jobId, syncEditFieldsFromResult]);
 
   const handleStartGeneration = async () => {
     setErrorMessage(null);
@@ -362,8 +372,18 @@ export function JDInterviewWorkspace() {
   const elapsedTime = elapsedSeconds === null ? null : `${Math.floor(elapsedSeconds / 60).toString().padStart(2, "0")}:${(elapsedSeconds % 60).toString().padStart(2, "0")}`;
   const scriptResult: InterviewScriptResult | null = isGenerating || jobState?.status === "FAILED" ? null : jobState?.result || null;
   const showInput = !jobId && !isSubmitting;
+  const isNeedsReview = jobState?.status === "needs_review";
+  const isReviewingContext = isNeedsReview || isEditingContext;
+  const displayRole = isReviewingContext && editRoleTitle.trim() ? editRoleTitle.trim() : scriptResult?.role || "";
+  const displaySeniority = isReviewingContext && editSeniority ? editSeniority : scriptResult?.seniority || "";
+  const displayProfessionalDomain = isReviewingContext
+    ? editProfessionalDomain.trim()
+    : scriptResult?.professional_domain || scriptResult?.context?.professional_domain || "";
+  const displayIndustry = isReviewingContext
+    ? editIndustry.trim()
+    : scriptResult?.industry || scriptResult?.context?.industry || "";
 
-  const isLegacyJob = Boolean(scriptResult && ((scriptResult.schema_version ?? 1) < 2 || !scriptResult.variants?.length));
+  const isLegacyJob = Boolean(!isNeedsReview && scriptResult && ((scriptResult.schema_version ?? 1) < 2 || !scriptResult.variants?.length));
   const hasValidatedVariant = Boolean(scriptResult?.variants?.some((variant) => variant.status === "validated"));
   const stageCounts = (scriptResult?.questions || []).reduce((counts, question) => {
     const stage = question.stage_key || (question.section_type === "introduction" ? "warmup" : question.section_type === "closing" ? "closing" : "technical");
@@ -679,6 +699,19 @@ export function JDInterviewWorkspace() {
           </div>
 
           <div className="flex justify-end items-center gap-2 pt-2">
+            {isEditingContext && jobState?.status !== "needs_review" && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isSubmittingReview}
+                onClick={() => {
+                  if (jobState) syncEditFieldsFromResult(jobState);
+                  setIsEditingContext(false);
+                }}
+              >
+                <span>Đóng</span>
+              </Button>
+            )}
             {jobState?.status === "needs_review" && (
               <Button
                 type="button"
@@ -828,65 +861,88 @@ export function JDInterviewWorkspace() {
             </div>
           )}
           <div className={styles.resultHeader}>
-            <div>
-              <div className="flex items-center gap-2 flex-wrap mb-1">
-                <h3 className={styles.resultTitle}>{scriptResult.role}</h3>
-                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-primary/10 text-primary border border-primary/20">
-                  {scriptResult.seniority}
-                </span>
-                {scriptResult.professional_domain && (
-                  <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-primary/10 text-primary border">Chuyên môn: {scriptResult.professional_domain}</span>
+            <div className={styles.resultSummary}>
+              <h3 className={styles.resultTitle}>{displayRole}</h3>
+              <div className={styles.resultBadges}>
+                {displaySeniority && (
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase bg-primary/10 text-primary border border-primary/20">
+                    {displaySeniority}
+                  </span>
                 )}
-                {scriptResult.industry && (
-                  <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-muted text-muted-foreground border">
-                    Bối cảnh: {scriptResult.industry}
+                {displayProfessionalDomain && (
+                  <span className="px-2.5 py-0.5 rounded-md text-[11px] font-semibold bg-primary/10 text-primary border border-primary/20">
+                    Chuyên môn: {displayProfessionalDomain}
+                  </span>
+                )}
+                {displayIndustry && (
+                  <span className="px-2.5 py-0.5 rounded-md text-[11px] font-semibold bg-muted text-muted-foreground border">
+                    Bối cảnh: {displayIndustry}
                   </span>
                 )}
                 {isLegacyJob && (
-                  <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20">
+                  <span className="px-2.5 py-0.5 rounded-md text-[11px] font-semibold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20">
                     Bộ đề cũ · cần tạo lại
                   </span>
                 )}
               </div>
-              <div className={styles.resultMeta}>
-                <span className="flex items-center gap-1">
-                  <HelpCircle className="size-3.5" />
-                  {scriptResult.total_questions} câu {isLegacyJob ? "trong bộ đề cũ" : "trong kho JD (mỗi phiên chọn một phần)"}
-                </span>
-                <span className="flex items-center gap-1">
-                  <Clock className="size-3.5" />
-                  ~{scriptResult.estimated_minutes} phút mỗi phiên
-                </span>
+              {!isNeedsReview && (scriptResult.total_questions ?? 0) > 0 && (
+                <div className={styles.resultMeta}>
+                  <span className="flex items-center gap-1.5">
+                    <HelpCircle className="size-3.5 shrink-0" />
+                    {scriptResult.total_questions} câu {isLegacyJob ? "trong bộ đề cũ" : "trong kho JD (mỗi phiên chọn một phần)"}
+                  </span>
+                  {scriptResult.estimated_minutes ? (
+                    <span className="flex items-center gap-1.5">
+                      <Clock className="size-3.5 shrink-0" />
+                      ~{scriptResult.estimated_minutes} phút mỗi phiên
+                    </span>
+                  ) : null}
+                </div>
+              )}
+            </div>
+
+            {!isNeedsReview && (
+              <div className={styles.resultToolbar}>
+                <div className={styles.resultActions}>
+                  {jobState?.can_edit && !isGenerating && (
+                    <Button
+                      type="button"
+                      variant="home-outline"
+                      onClick={() => {
+                        if (jobState) syncEditFieldsFromResult(jobState);
+                        setIsEditingContext(true);
+                      }}
+                    >
+                      Chỉnh chuyên môn & bối cảnh
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    variant="home-primary"
+                    disabled={isGenerating || !hasValidatedVariant}
+                    onClick={() => router.push(`/practice/setup/${jobId}`)}
+                  >
+                    <SlidersHorizontal className="size-4" />
+                    <span>Thiết lập buổi luyện</span>
+                  </Button>
+
+                  <Button
+                    type="button"
+                    variant="home-outline"
+                    disabled={isStartingSession || isGenerating || !hasValidatedVariant}
+                    onClick={() => void handleLaunchInterview()}
+                  >
+                    {isStartingSession ? (
+                      <Loader2 className="size-4 animate-spin" />
+                    ) : (
+                      <Play className="size-3.5 fill-current" />
+                    )}
+                    <span>Vào thẳng phòng</span>
+                  </Button>
+                </div>
+                <VietNoteChoice language="vi" disabled={isStartingSession} />
               </div>
-            </div>
-
-            <div className={styles.resultActions}>
-              {jobState?.can_edit && !isGenerating && <Button type="button" variant="home-outline" onClick={() => setIsEditingContext(true)}>Chỉnh chuyên môn & bối cảnh</Button>}
-              <Button
-                type="button"
-                variant="home-primary"
-                disabled={isGenerating || !hasValidatedVariant}
-                onClick={() => router.push(`/practice/setup/${jobId}`)}
-              >
-                <SlidersHorizontal className="size-4" />
-                <span>Thiết lập buổi luyện</span>
-              </Button>
-
-              <Button
-                type="button"
-                variant="home-outline"
-                disabled={isStartingSession || isGenerating || !hasValidatedVariant}
-                onClick={() => void handleLaunchInterview()}
-              >
-                {isStartingSession ? (
-                  <Loader2 className="size-4 animate-spin" />
-                ) : (
-                  <Play className="size-3.5 fill-current" />
-                )}
-                <span>Vào thẳng phòng</span>
-              </Button>
-            </div>
-            <VietNoteChoice language="vi" disabled={isStartingSession} />
+            )}
             <VietNoteStatus state={vietNote.state} onRetry={() => void handleLaunchInterview()}
               onType={() => { vietNote.clear(); void handleLaunchInterview("text"); }}
               onSwitch={() => { vietNote.clear(); void handleLaunchInterview(); }} />
