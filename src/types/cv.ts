@@ -138,6 +138,14 @@ export interface CvCreatePayload {
   target_job_id?: string | null;
   target_jd_text?: string | null;
   load_from_user_skills?: boolean;
+  personal_info?: Partial<CvPersonalInfo>;
+  summary?: string;
+  work_experiences?: CvWorkExperience[];
+  projects?: CvProject[];
+  skills?: string[];
+  educations?: CvEducation[];
+  certifications?: CvCertification[];
+  section_order?: string[];
 }
 
 export interface CvUpdatePayload {

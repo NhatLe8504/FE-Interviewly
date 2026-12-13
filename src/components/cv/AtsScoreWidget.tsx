@@ -20,12 +20,21 @@ export const AtsScoreWidget: React.FC<AtsScoreWidgetProps> = ({
   onRefresh,
   onAddSkill,
 }) => {
-  const currentScore = scoreData?.ats_score ?? score ?? 85;
+  const hasScore = scoreData?.ats_score != null || score != null;
+  const currentScore = scoreData?.ats_score ?? score ?? 0;
 
   const circumference = 2 * Math.PI * 40;
-  const strokeDashoffset = circumference - (currentScore / 100) * circumference;
+  const strokeDashoffset = hasScore
+    ? circumference - (currentScore / 100) * circumference
+    : circumference;
 
-  const gaugeColor = currentScore >= 80 ? '#35604a' : currentScore >= 65 ? '#d98236' : '#963a2b';
+  const gaugeColor = !hasScore
+    ? '#d4cfc7'
+    : currentScore >= 80
+      ? '#35604a'
+      : currentScore >= 65
+        ? '#d98236'
+        : '#963a2b';
 
   return (
     <div className={s.atsWidget}>
@@ -81,7 +90,7 @@ export const AtsScoreWidget: React.FC<AtsScoreWidgetProps> = ({
           </svg>
           <div style={{ position: 'absolute', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
             <span className={s.atsScoreValue}>
-              {Math.round(currentScore)}%
+              {hasScore ? `${Math.round(currentScore)}%` : "—"}
             </span>
             <span className={s.atsScoreLabel}>ATS SCORE</span>
           </div>
@@ -90,14 +99,28 @@ export const AtsScoreWidget: React.FC<AtsScoreWidgetProps> = ({
         <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
           <span
             className={`${s.atsVerdictBadge} ${
-              currentScore >= 85 ? s.verdictHigh : currentScore >= 70 ? s.verdictMedium : s.verdictLow
+              !hasScore
+                ? s.verdictMedium
+                : currentScore >= 85
+                  ? s.verdictHigh
+                  : currentScore >= 70
+                    ? s.verdictMedium
+                    : s.verdictLow
             }`}
           >
-            {currentScore >= 85 ? "Rất cao (Top 5%)" : currentScore >= 70 ? "Khá tốt" : "Cần cải thiện"}
+            {!hasScore
+              ? "Chưa đánh giá"
+              : currentScore >= 85
+                ? "Rất cao (Top 5%)"
+                : currentScore >= 70
+                  ? "Khá tốt"
+                  : "Cần cải thiện"}
           </span>
           <p className={s.atsVerdictText}>
             {scoreData?.summary_verdict ||
-              "Hồ sơ của bạn có cấu trúc chuẩn ATS và các từ khóa kỹ thuật khớp tốt với vị trí ứng tuyển."}
+              (hasScore
+                ? "Hồ sơ của bạn đã được chấm điểm ATS. Bấm làm mới sau khi chỉnh sửa để cập nhật điểm."
+                : "Lưu CV rồi bấm nút làm mới ở góc trên để AI chấm điểm ATS và gợi ý từ khóa khớp JD.")}
           </p>
         </div>
       </div>

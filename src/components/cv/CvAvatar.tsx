@@ -11,7 +11,38 @@ interface CvAvatarProps {
   className?: string;
 }
 
-const AVATAR_STORAGE_KEY = "interviewly_cv_avatar";
+const MAX_AVATAR_PX = 256;
+
+function compressImageToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Could not read image"));
+    reader.onload = (ev) => {
+      const rawUrl = ev.target?.result as string;
+      if (!rawUrl) return reject(new Error("Empty image data"));
+      const img = new Image();
+      img.onerror = () => resolve(rawUrl);
+      img.onload = () => {
+        try {
+          const scale = Math.min(1, MAX_AVATAR_PX / Math.max(img.width, img.height));
+          const w = Math.max(1, Math.round(img.width * scale));
+          const h = Math.max(1, Math.round(img.height * scale));
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          if (!ctx) return resolve(rawUrl);
+          ctx.drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL("image/jpeg", 0.82));
+        } catch {
+          resolve(rawUrl);
+        }
+      };
+      img.src = rawUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}
 
 export const CvAvatar: React.FC<CvAvatarProps> = ({
   avatarUrl,
@@ -22,34 +53,23 @@ export const CvAvatar: React.FC<CvAvatarProps> = ({
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !file.type.startsWith("image/")) return;
 
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      const dataUrl = ev.target?.result as string;
+    try {
+      const dataUrl = await compressImageToDataUrl(file);
       if (dataUrl) {
-        // Lưu lại cho lần tạo CV lần tới
-        try {
-          localStorage.setItem(AVATAR_STORAGE_KEY, dataUrl);
-        } catch (err) {
-          console.warn("Could not save avatar to localStorage:", err);
-        }
         onChange(dataUrl);
       }
-    };
-    reader.readAsDataURL(file);
+    } catch (err) {
+      console.warn("Could not process avatar image:", err);
+    }
   };
 
   const handleRemove = (e: React.MouseEvent) => {
     e.stopPropagation();
     onChange("");
-    try {
-      localStorage.removeItem(AVATAR_STORAGE_KEY);
-    } catch (err) {
-      // ignore
-    }
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
     }

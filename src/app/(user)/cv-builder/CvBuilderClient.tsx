@@ -12,14 +12,18 @@ import { AtsScoreWidget } from "@/components/cv/AtsScoreWidget";
 import { AiDraftModal } from "@/components/cv/AiDraftModal";
 import { PageMascot } from "@/components/user-component/common/PageMascot";
 import { CvCardDeck } from "@/components/cv/CvCardDeck";
+import { useAuth } from "@/context/AuthContext";
 import { useUserSubscription } from "@/hooks/useUserSubscription";
 import { toast } from "@/components/user-component/toast";
 import { Loader2 } from "lucide-react";
 import Link from "next/link";
 import s from "./cvBuilder.module.css";
 
-const DRAFT_STORAGE_KEY = "interviewly_cv_active_draft";
-const AVATAR_STORAGE_KEY = "interviewly_cv_avatar";
+const DRAFT_STORAGE_PREFIX = "interviewly_cv_active_draft";
+const AVATAR_STORAGE_PREFIX = "interviewly_cv_avatar";
+
+const extractAtsFeedback = (doc?: CvDocument | null): CvAtsScoreResponse | null =>
+  doc?.ats_feedback && typeof doc.ats_feedback.ats_score === "number" ? doc.ats_feedback : null;
 
 const BLANK_CV: CvDocument = {
   id: 0,
@@ -67,8 +71,13 @@ export default function CvBuilderClient() {
   const [zoom, setZoom] = useState(1.0);
   const [showAiDraftModal, setShowAiDraftModal] = useState(false);
 
+  const { user } = useAuth();
   const { isSubscribed } = useUserSubscription();
   const isFirstLoadDone = useRef(false);
+
+  const userScope = user?.user_id ? String(user.user_id) : "guest";
+  const draftStorageKey = `${DRAFT_STORAGE_PREFIX}_${userScope}`;
+  const avatarStorageKey = `${AVATAR_STORAGE_PREFIX}_${userScope}`;
 
   const [selection, setSelection] = useState<CvTextSelection | null>(null);
 
@@ -106,10 +115,10 @@ export default function CvBuilderClient() {
     async function initCv() {
       setLoading(true);
 
-      // Đọc cached draft và saved avatar từ localStorage để đề phòng F5
+      // Đọc cached draft và saved avatar từ localStorage theo từng user để đề phòng F5
       let cachedDraft: CvDocument | null = null;
       try {
-        const rawDraft = localStorage.getItem(DRAFT_STORAGE_KEY);
+        const rawDraft = localStorage.getItem(draftStorageKey);
         if (rawDraft) {
           cachedDraft = JSON.parse(rawDraft);
         }
@@ -117,7 +126,7 @@ export default function CvBuilderClient() {
         console.warn("Could not parse cached draft:", err);
       }
 
-      const savedAvatar = typeof window !== "undefined" ? localStorage.getItem(AVATAR_STORAGE_KEY) : null;
+      const savedAvatar = typeof window !== "undefined" ? localStorage.getItem(avatarStorageKey) : null;
 
       try {
         const currentList = await fetchCvList();
@@ -129,7 +138,7 @@ export default function CvBuilderClient() {
               fetched.personal_info.avatar_url = savedAvatar;
             }
             setCv(fetched);
-            if (fetched.ats_feedback) setAtsScoreData(fetched.ats_feedback);
+            setAtsScoreData(extractAtsFeedback(fetched));
           } catch (err) {
             console.warn("Failed to fetch cv from server:", err);
             setLoadError(err instanceof Error ? err.message : "Không thể tải CV từ máy chủ.");
@@ -141,7 +150,7 @@ export default function CvBuilderClient() {
               cachedDraft.personal_info.avatar_url = savedAvatar;
             }
             setCv(cachedDraft);
-            if (cachedDraft.ats_feedback) setAtsScoreData(cachedDraft.ats_feedback);
+            setAtsScoreData(extractAtsFeedback(cachedDraft));
           } else if (currentList.length > 0) {
             try {
               const latest = await cvApi.getCv(currentList[0].id);
@@ -149,18 +158,21 @@ export default function CvBuilderClient() {
                 latest.personal_info.avatar_url = savedAvatar;
               }
               setCv(latest);
+              setAtsScoreData(extractAtsFeedback(latest));
               syncUrl(`/cv-builder?id=${latest.id}`);
             } catch {
               setCv({
                 ...BLANK_CV,
                 personal_info: { ...BLANK_CV.personal_info, avatar_url: savedAvatar || "" },
               });
+              setAtsScoreData(null);
             }
           } else {
             setCv({
               ...BLANK_CV,
               personal_info: { ...BLANK_CV.personal_info, avatar_url: savedAvatar || "" },
             });
+            setAtsScoreData(null);
           }
         }
       } catch (err) {
@@ -172,18 +184,23 @@ export default function CvBuilderClient() {
     }
 
     initCv();
-  }, [cvIdParam, jobIdParam, fetchCvList, syncUrl, router]);
+  }, [cvIdParam, jobIdParam, fetchCvList, syncUrl, router, draftStorageKey, avatarStorageKey]);
 
-  // Tự động cache CV vào localStorage khi có thay đổi (F5 không mất dữ liệu)
+  // Tự động cache CV & avatar vào localStorage theo từng user (F5 không mất dữ liệu)
   useEffect(() => {
     if (!loading && !loadError && cv) {
       try {
-        localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(cv));
+        localStorage.setItem(draftStorageKey, JSON.stringify(cv));
+        if (cv.personal_info?.avatar_url) {
+          localStorage.setItem(avatarStorageKey, cv.personal_info.avatar_url);
+        } else {
+          localStorage.removeItem(avatarStorageKey);
+        }
       } catch (err) {
         console.warn("Could not save active draft to localStorage:", err);
       }
     }
-  }, [cv, loading, loadError]);
+  }, [cv, loading, loadError, draftStorageKey, avatarStorageKey]);
 
   const handleUpdate = useCallback((updated: Partial<CvDocument>) => {
     setCv((prev) => ({
@@ -214,20 +231,13 @@ export default function CvBuilderClient() {
     setSaving(true);
     try {
       if (cv.id === 0) {
-        // Tạo mới CV trên hệ thống
-        const created = await cvApi.createCv({
+        // Tạo mới CV nguyên tử trong 1 request duy nhất
+        const fullSaved = await cvApi.createCv({
           title: cv.title || "CV Mới Của Tôi",
           template_id: cv.template_id,
           color_theme: cv.color_theme,
           font_family: cv.font_family,
           target_job_id: cv.target_job_id,
-        });
-
-        const fullSaved = await cvApi.updateCv(created.id, {
-          title: cv.title || created.title,
-          template_id: cv.template_id,
-          color_theme: cv.color_theme,
-          font_family: cv.font_family,
           personal_info: cv.personal_info,
           summary: cv.summary,
           work_experiences: cv.work_experiences,
@@ -236,11 +246,11 @@ export default function CvBuilderClient() {
           educations: cv.educations,
           certifications: cv.certifications,
           section_order: cv.section_order,
-          target_job_id: cv.target_job_id,
         });
 
         setCv(fullSaved);
-        localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(fullSaved));
+        setAtsScoreData(extractAtsFeedback(fullSaved));
+        localStorage.setItem(draftStorageKey, JSON.stringify(fullSaved));
         await fetchCvList();
         syncUrl(`/cv-builder?id=${fullSaved.id}`);
         toast.success("Đã lưu bản CV mới thành công!");
@@ -263,7 +273,8 @@ export default function CvBuilderClient() {
         });
 
         setCv(saved);
-        localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(saved));
+        setAtsScoreData(extractAtsFeedback(saved));
+        localStorage.setItem(draftStorageKey, JSON.stringify(saved));
         await fetchCvList();
         toast.success("Đã cập nhật bản CV thành công!");
       }
@@ -285,8 +296,8 @@ export default function CvBuilderClient() {
     try {
       const fetched = await cvApi.getCv(id);
       setCv(fetched);
-      if (fetched.ats_feedback) setAtsScoreData(fetched.ats_feedback);
-      localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(fetched));
+      setAtsScoreData(extractAtsFeedback(fetched));
+      localStorage.setItem(draftStorageKey, JSON.stringify(fetched));
       syncUrl(`/cv-builder?id=${id}`);
       toast.info(`Đã mở bản: ${fetched.title || "CV"}`);
     } catch (err) {
@@ -305,7 +316,7 @@ export default function CvBuilderClient() {
       return;
     }
 
-    const savedAvatar = typeof window !== "undefined" ? localStorage.getItem(AVATAR_STORAGE_KEY) : null;
+    const savedAvatar = typeof window !== "undefined" ? localStorage.getItem(avatarStorageKey) : null;
     const newDraft: CvDocument = {
       ...BLANK_CV,
       id: 0,
@@ -313,7 +324,8 @@ export default function CvBuilderClient() {
       personal_info: { ...BLANK_CV.personal_info, avatar_url: savedAvatar || "" },
     };
     setCv(newDraft);
-    localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(newDraft));
+    setAtsScoreData(null);
+    localStorage.setItem(draftStorageKey, JSON.stringify(newDraft));
     syncUrl("/cv-builder");
     toast.success("Đã khởi tạo bản CV mới. Nhập thông tin và bấm Lưu CV!");
   };
@@ -321,7 +333,7 @@ export default function CvBuilderClient() {
   // Delete a CV from deck or clear draft
   const handleDeleteCv = async (id: number) => {
     if (!id || id <= 0) {
-      const savedAvatar = typeof window !== "undefined" ? localStorage.getItem(AVATAR_STORAGE_KEY) : null;
+      const savedAvatar = typeof window !== "undefined" ? localStorage.getItem(avatarStorageKey) : null;
       const freshDraft: CvDocument = {
         ...BLANK_CV,
         id: 0,
@@ -329,8 +341,9 @@ export default function CvBuilderClient() {
         personal_info: { ...BLANK_CV.personal_info, avatar_url: savedAvatar || "" },
       };
       setCv(freshDraft);
+      setAtsScoreData(null);
       try {
-        localStorage.removeItem(DRAFT_STORAGE_KEY);
+        localStorage.removeItem(draftStorageKey);
       } catch {}
       syncUrl("/cv-builder");
       toast.success("Đã xóa bản thảo CV thành công!");
@@ -358,6 +371,7 @@ export default function CvBuilderClient() {
           try {
             const nextCv = await cvApi.getCv(updatedList[0].id);
             setCv(nextCv);
+            setAtsScoreData(extractAtsFeedback(nextCv));
             syncUrl(`/cv-builder?id=${nextCv.id}`);
           } catch {
             setCv({
@@ -365,10 +379,11 @@ export default function CvBuilderClient() {
               id: updatedList[0].id,
               title: updatedList[0].title,
             });
+            setAtsScoreData(null);
             syncUrl(`/cv-builder?id=${updatedList[0].id}`);
           }
         } else {
-          const savedAvatar = typeof window !== "undefined" ? localStorage.getItem(AVATAR_STORAGE_KEY) : null;
+          const savedAvatar = typeof window !== "undefined" ? localStorage.getItem(avatarStorageKey) : null;
           const freshDraft: CvDocument = {
             ...BLANK_CV,
             id: 0,
@@ -376,8 +391,9 @@ export default function CvBuilderClient() {
             personal_info: { ...BLANK_CV.personal_info, avatar_url: savedAvatar || "" },
           };
           setCv(freshDraft);
+          setAtsScoreData(null);
           try {
-            localStorage.removeItem(DRAFT_STORAGE_KEY);
+            localStorage.removeItem(draftStorageKey);
           } catch {}
           syncUrl("/cv-builder");
         }
@@ -413,14 +429,18 @@ export default function CvBuilderClient() {
   };
 
   const handleRefreshAts = async () => {
-    if (!cv.id) return;
+    if (!cv.id) {
+      toast.info("Hãy lưu CV trước khi chấm điểm ATS.");
+      return;
+    }
     setAtsLoading(true);
     try {
       const res = await cvApi.calculateAtsScore(cv.id, cv.target_job_id);
       setAtsScoreData(res);
-      handleUpdate({ ats_score: res.ats_score });
+      handleUpdate({ ats_score: res.ats_score, ats_feedback: res });
     } catch (err) {
       console.error("ATS check error:", err);
+      toast.error("Không thể chấm điểm ATS lúc này. Vui lòng thử lại.");
     } finally {
       setAtsLoading(false);
     }
@@ -435,6 +455,13 @@ export default function CvBuilderClient() {
   const handleApplyDraft = (draft: Partial<CvDocument>) => {
     handleUpdate({
       ...draft,
+      personal_info: draft.personal_info
+        ? {
+            ...cv.personal_info,
+            ...draft.personal_info,
+            avatar_url: draft.personal_info.avatar_url || cv.personal_info.avatar_url,
+          }
+        : cv.personal_info,
       title: draft.title || cv.title,
       template_id: cv.template_id,
       color_theme: cv.color_theme,
