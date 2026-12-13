@@ -15,13 +15,13 @@ export const billingApiSlice = baseApi.injectEndpoints({
       providesTags: ["Subscription"],
     }),
 
-        verifyPayment: builder.mutation<{ status: string; message: string; transaction_ref: string }, { transaction_ref: string }>({
+    verifyPayment: builder.mutation<{ status: string; message: string; transaction_ref: string }, { transaction_ref: string }>({
       query: (body) => ({
         url: "/api/v1/billing/verify-payment",
         method: "POST",
         body,
       }),
-      invalidatesTags: ["Subscription", "Quota"],
+      invalidatesTags: (result) => (result?.status === "success" ? ["Subscription", "Quota"] : []),
     }),
     createCheckout: builder.mutation<CheckoutResponse, CheckoutRequest>({
       query: (body) => ({
@@ -29,7 +29,6 @@ export const billingApiSlice = baseApi.injectEndpoints({
         method: "POST",
         body,
       }),
-      invalidatesTags: ["Subscription", "Quota"],
     }),
 
     getMySubscription: builder.query<UserSubscription | null, void>({

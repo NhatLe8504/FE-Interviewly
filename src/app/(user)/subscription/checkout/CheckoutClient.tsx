@@ -21,7 +21,9 @@ import {
   Zap,
 } from "lucide-react";
 import styles from "./checkout.module.css";
+import { useDispatch } from "react-redux";
 import { useAuth } from "@/context/AuthContext";
+import { baseApi } from "@/redux/api/baseApi";
 import { useCreateCheckoutMutation, useVerifyPaymentMutation, useGetPlansQuery } from "@/redux/api/user/billingApi";
 import { DEFAULT_PLANS } from "@/services/billingApi";
 import { toast } from "@/components/user-component/toast";
@@ -127,6 +129,7 @@ function getPaymentWsUrl(orderCode: string, token?: string | null): string {
 export function CheckoutClient() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const dispatch = useDispatch();
   const { user, token, isAuthenticated, isLoading: isAuthLoading } = useAuth();
 
   // Read URL parameters
@@ -205,10 +208,26 @@ export function CheckoutClient() {
     }
   }, [showSuccessModal]);
 
+  const handlePaymentConfirmed = useCallback((message?: string) => {
+    try {
+      if (!isAddon) {
+        localStorage.setItem("interviewly_subscription_active", "true");
+        localStorage.setItem("interviewly_is_pro", "true");
+      }
+      window.dispatchEvent(new Event("interviewly_subscription_change"));
+    } catch {
+      // Ignore storage errors
+    }
+    dispatch(baseApi.util.invalidateTags(["Subscription", "Quota"]));
+    toast.success(message || "Thanh toán thành công! Gói cước đã được kích hoạt.");
+    setShowSuccessModal(true);
+  }, [dispatch, isAddon]);
+
   // Initialize checkout with backend to obtain real transaction reference
   const initCheckout = useCallback(async () => {
     if (!isAuthenticated) return;
     setIsCreatingCheckout(true);
+    setOrderCode("");
     setCheckoutError(null);
     try {
       const res = await createCheckoutApi({ plan_id: selectedPlanId }).unwrap();
@@ -276,8 +295,7 @@ export function CheckoutClient() {
         try {
           const data = typeof event.data === "string" ? JSON.parse(event.data) : event.data;
           if (data?.type === "payment_success" || data?.status === "success") {
-            toast.success(data?.message || "Thanh toán thành công! Gói cước đã được kích hoạt.");
-            setShowSuccessModal(true);
+            handlePaymentConfirmed(data?.message);
             try {
               ws?.close(1000, "Payment completed");
             } catch {}
@@ -318,31 +336,35 @@ export function CheckoutClient() {
         } catch {}
       }
     };
-  }, [orderCode, token, showSuccessModal]);
+  }, [orderCode, token, showSuccessModal, handlePaymentConfirmed]);
 
-  // 2. BACKUP POLLING: Continues in parallel (every 2.5s) to guarantee zero missed transactions
+  // 2. BACKUP POLLING: Continues in parallel (every 3s, non-overlapping) to guarantee zero missed transactions
   useEffect(() => {
     if (!orderCode || showSuccessModal) return;
     let isCancelled = false;
+    let inFlight = false;
 
     const intervalId = setInterval(async () => {
+      if (inFlight || isCancelled) return;
+      inFlight = true;
       try {
         const res = await verifyPaymentApi({ transaction_ref: orderCode }).unwrap();
         if (!isCancelled && res.status === "success") {
-          toast.success("Thanh toán thành công! Gói cước đã được kích hoạt.");
-          setShowSuccessModal(true);
+          handlePaymentConfirmed(res.message);
           clearInterval(intervalId);
         }
       } catch {
         // Continue polling silently as backup
+      } finally {
+        inFlight = false;
       }
-    }, 2500);
+    }, 3000);
 
     return () => {
       isCancelled = true;
       clearInterval(intervalId);
     };
-  }, [orderCode, showSuccessModal, verifyPaymentApi]);
+  }, [orderCode, showSuccessModal, verifyPaymentApi, handlePaymentConfirmed]);
 
   // Pricing calculations
   const price = activePlan.price;
