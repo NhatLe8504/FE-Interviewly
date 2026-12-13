@@ -44,18 +44,18 @@ import { Skeleton } from "@/components/admin/ui/skeleton";
 
 const TEMPLATE_CONFIG: Record<string, { label: string; color: string; icon: any }> = {
   modern_tech: { label: "Modern Tech", color: "bg-muted text-foreground border-border", icon: Sparkles },
-  executive: { label: "Executive Leader", color: "bg-muted text-foreground border-border", icon: Award },
-  creative: { label: "Creative Designer", color: "bg-muted text-foreground border-border", icon: Layers },
-  minimalist: { label: "Minimal Clean", color: "bg-muted text-foreground border-border", icon: FileText },
-  academic: { label: "Academic Scholar", color: "bg-muted text-foreground border-border", icon: GraduationCap },
+  minimalist_ats: { label: "Minimalist ATS", color: "bg-muted text-foreground border-border", icon: FileText },
+  executive_leader: { label: "Executive Leader", color: "bg-muted text-foreground border-border", icon: Award },
+  creative_product: { label: "Creative Product", color: "bg-muted text-foreground border-border", icon: Layers },
+  compact_swiss: { label: "Compact Swiss", color: "bg-muted text-foreground border-border", icon: SlidersHorizontal },
 };
 
 const TEMPLATE_NAMES: Record<string, string> = {
   modern_tech: "Modern Tech",
-  executive: "Executive Leader",
-  creative: "Creative Designer",
-  minimalist: "Minimal Clean",
-  academic: "Academic Scholar",
+  minimalist_ats: "Minimalist ATS",
+  executive_leader: "Executive Leader",
+  creative_product: "Creative Product",
+  compact_swiss: "Compact Swiss",
 };
 
 const getInitials = (name?: string | null) => {

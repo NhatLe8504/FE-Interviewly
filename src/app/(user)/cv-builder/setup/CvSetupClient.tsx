@@ -270,7 +270,7 @@ export default function CvSetupClient() {
           </section>
         )}
         {job?.status === "COMPLETED" && !job.cv_id && <section className={styles.statusCard} role="alert"><h2>CV này không còn khả dụng</h2><p>Bản CV có thể đã được xóa. Bạn có thể tạo lại từ tin tuyển dụng.</p><Link href={job.target_job_id ? `/cv-builder/setup?jobId=${encodeURIComponent(job.target_job_id)}` : "/jobs"} className={styles.primary}>Trở lại tin tuyển dụng</Link></section>}
-        {!job && error && <section className={styles.statusCard} role="alert"><h2>Chưa thể bắt đầu</h2><p>{error}</p><div className={styles.failureActions}>{(taskId || targetJobId) && <button type="button" disabled={working} onClick={restartInitialRequest} className={styles.primary}>Thử lại <ArrowRight size={17} /></button>}<Link href="/jobs" className={styles.secondary}>Xem việc làm</Link></div></section>}
+        {!job && error && <section className={styles.statusCard} role="alert"><h2>Chưa thể bắt đầu</h2><p>{error}</p><div className={styles.failureActions}>{error.includes("Pro") ? <Link href="/pricing" className={styles.primary}>Nâng cấp Pro <ArrowRight size={17} /></Link> : (taskId || targetJobId) && <button type="button" disabled={working} onClick={restartInitialRequest} className={styles.primary}>Thử lại <ArrowRight size={17} /></button>}<Link href="/jobs" className={styles.secondary}>Xem việc làm</Link></div></section>}
         {job?.status !== "QUESTIONS_READY" && job && error && <p className={styles.error} role="alert">{error}</p>}
       </div>
     </div>
