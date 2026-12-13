@@ -338,7 +338,7 @@ export function CheckoutClient() {
     };
   }, [orderCode, token, showSuccessModal, handlePaymentConfirmed]);
 
-  // 2. BACKUP POLLING: Continues in parallel (every 3s, non-overlapping) to guarantee zero missed transactions
+  // 2. BACKUP POLLING: Runs every 15s (non-overlapping, respects xGate 5 req/min limit) alongside instant WebSocket
   useEffect(() => {
     if (!orderCode || showSuccessModal) return;
     let isCancelled = false;
@@ -358,7 +358,7 @@ export function CheckoutClient() {
       } finally {
         inFlight = false;
       }
-    }, 3000);
+    }, 15000);
 
     return () => {
       isCancelled = true;
