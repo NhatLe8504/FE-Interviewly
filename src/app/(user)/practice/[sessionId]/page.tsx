@@ -978,7 +978,7 @@ function changeInterviewLanguage(code: string) {
                   title="Kết thúc phỏng vấn sớm"
                 >
                   <Square size={13} fill="currentColor" />
-                  <span>{isStoppingSession ? "Đang kết thúc..." : "Kết thúc"}</span>
+                  <span>{isStoppingSession ? "Đang tổng hợp & chấm điểm..." : "Kết thúc"}</span>
                 </button>
               )}
               <button

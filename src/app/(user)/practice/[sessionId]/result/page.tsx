@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, use } from "react";
+import React, { useEffect, useRef, useState, use } from "react";
 import Link from "next/link";
 import {
   Award,
@@ -34,16 +34,30 @@ export default function InterviewResultPage({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [expandedTurns, setExpandedTurns] = useState<Record<number, boolean>>({});
+  const autoRetriedRef = useRef(false);
 
   useEffect(() => {
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    autoRetriedRef.current = false;
+
     async function loadResult(attempt = 0) {
       if (attempt === 0) setLoading(true);
       setLoadError(false);
       try {
-        const res = await historyApi.getSessionResult(sessionId, true);
+        let res = await historyApi.getSessionResult(sessionId, true);
         if (!active) return;
+        if (res.evaluation_status === "partial" && !autoRetriedRef.current) {
+          autoRetriedRef.current = true;
+          try {
+            await historyApi.retryMissingEvaluations(sessionId);
+            if (!active) return;
+            res = await historyApi.getSessionResult(sessionId, true);
+            if (!active) return;
+          } catch {
+            // Keep partial result visible and let user retry manually
+          }
+        }
         setData(res);
         if (attempt === 0 && res?.turns?.length > 0) {
           const firstAnswer = res.turns.find((turn) => turn.speaker === "candidate" || turn.transcribed_text);
@@ -104,6 +118,19 @@ export default function InterviewResultPage({
 
   const result = data;
   const pdfUrl = historyApi.getPdfDownloadUrl(sessionId);
+  const allGroups = result.group_scores ?? [];
+  const answeredGroups = allGroups.filter((g) => g.feedback !== "not_asked");
+  const unaskedGroups = allGroups.filter((g) => g.feedback === "not_asked");
+  const isEarlyEnded = result.scoring_version === 2 && unaskedGroups.length > 0;
+  const scoredAnswered = answeredGroups.filter((g) => g.score !== null && g.max_score > 0);
+  const answeredAvg100 =
+    scoredAnswered.length > 0
+      ? Math.round(
+          (scoredAnswered.reduce((sum, g) => sum + ((g.score ?? 0) / g.max_score) * 100, 0) /
+            scoredAnswered.length) *
+            10
+        ) / 10
+      : null;
 
   return (
     <div className={styles.shell}>
@@ -173,6 +200,12 @@ export default function InterviewResultPage({
             <Award className="w-4 h-4 text-[#d98236]" />
             <span>{result.readiness_badge}</span>
           </div>
+          {isEarlyEnded && (
+            <p className={styles.meta}>
+              Kết thúc sớm · Đã trả lời {answeredGroups.length}/{allGroups.length} câu
+              {answeredAvg100 !== null ? ` · Điểm TB các câu đã trả lời: ${answeredAvg100} / 100` : ""}
+            </p>
+          )}
           {result.evaluation_status === "ready" && result.scoring_version !== 2 && (
             <p className={styles.meta}>Với kịch bản JD, các lượt đào sâu cùng nội dung được gộp trước khi tính điểm tổng.</p>
           )}
@@ -245,20 +278,55 @@ export default function InterviewResultPage({
       {result.scoring_version === 2 && (
         <div className={styles.turnsSection}>
           <h2 className={styles.turnsTitle}>Điểm theo câu hỏi gốc</h2>
-          <p className={styles.turnsDesc}>Câu hỏi đào sâu và câu trả lời được đánh giá chung trong từng nhóm; câu chưa hỏi tính 0 điểm.</p>
+          <p className={styles.turnsDesc}>
+            Câu hỏi đào sâu và câu trả lời được đánh giá chung trong từng nhóm; câu chưa hỏi tính 0 điểm vào tổng điểm chung.
+          </p>
           <div className={styles.turnsList}>
-            {result.group_scores?.map((group) => (
+            {answeredGroups.map((group) => (
               <div className={styles.turnItem} key={group.question_id}>
                 <div className={styles.turnHeaderBtn}>
                   <div className="min-w-0">
                     <strong>{group.question}</strong>
-                    <p className={styles.turnPreview}>{group.stage} · {group.feedback === "not_asked" ? "Chưa hỏi" : group.feedback === "polite_decline" ? "Từ chối lịch sự" : group.feedback === "empty_or_rude" ? "Chưa có nội dung trả lời" : group.feedback === "pending" ? "Đang chờ JEV chấm" : "JEV đã chấm toàn bộ nhóm"}</p>
+                    <p className={styles.turnPreview}>
+                      {group.stage} ·{" "}
+                      {group.feedback === "polite_decline"
+                        ? "Từ chối lịch sự"
+                        : group.feedback === "empty_or_rude"
+                          ? "Chưa có nội dung trả lời"
+                          : group.feedback === "pending"
+                            ? "Đang chấm điểm..."
+                            : "Đã chấm điểm toàn bộ nhóm câu hỏi"}
+                    </p>
                   </div>
-                  <span className={styles.turnScoreBadge}>{group.score === null ? "—" : group.score.toFixed(2)} / {group.max_score.toFixed(2)}</span>
+                  <span className={styles.turnScoreBadge}>
+                    {group.score === null ? "—" : group.score.toFixed(2)} / {group.max_score.toFixed(2)}
+                  </span>
                 </div>
               </div>
             ))}
           </div>
+          {unaskedGroups.length > 0 && (
+            <details style={{ marginTop: 14 }}>
+              <summary style={{ cursor: "pointer", fontSize: 13, fontWeight: 600, color: "#755b49", padding: "6px 2px" }}>
+                Xem {unaskedGroups.length} câu hỏi chưa hỏi (0 điểm do kết thúc sớm)
+              </summary>
+              <div className={styles.turnsList} style={{ marginTop: 10 }}>
+                {unaskedGroups.map((group) => (
+                  <div className={styles.turnItem} key={group.question_id} style={{ opacity: 0.72 }}>
+                    <div className={styles.turnHeaderBtn}>
+                      <div className="min-w-0">
+                        <strong>{group.question}</strong>
+                        <p className={styles.turnPreview}>{group.stage} · Chưa hỏi</p>
+                      </div>
+                      <span className={styles.turnScoreBadge}>
+                        {group.score === null ? "—" : group.score.toFixed(2)} / {group.max_score.toFixed(2)}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
         </div>
       )}
 
