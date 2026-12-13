@@ -66,12 +66,8 @@ export default function PracticeWorkspaceClient() {
   const writtenAnswerRef = useRef<HTMLTextAreaElement>(null);
 
   // Voice recording state
-  const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [recordedAudioUrl, setRecordedAudioUrl] = useState<string | null>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
-  const voiceTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   // AI Evaluation loading state
   const [isEvaluating, setIsEvaluating] = useState(false);
@@ -121,39 +117,6 @@ export default function PracticeWorkspaceClient() {
       navigator.clipboard.writeText(session.shareableUrl);
       setCopiedUrl(true);
       setTimeout(() => setCopiedUrl(false), 2500);
-    }
-  };
-
-  const startVoiceRecording = async () => {
-    if (typeof window === "undefined" || !navigator.mediaDevices?.getUserMedia) {
-      alert("Trình duyệt chưa hỗ trợ ghi âm microphone.");
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      audioChunksRef.current = [];
-      const recorder = new MediaRecorder(stream);
-      mediaRecorderRef.current = recorder;
-
-      recorder.ondataavailable = (e) => {
-        if (e.data.size > 0) audioChunksRef.current.push(e.data);
-      };
-
-      recorder.onstop = () => {
-        const blob = new Blob(audioChunksRef.current, { type: "audio/webm" });
-        const url = URL.createObjectURL(blob);
-        setRecordedAudioUrl(url);
-        stream.getTracks().forEach((track) => track.stop());
-      };
-
-      recorder.start();
-      setIsRecording(true);
-      setRecordingSeconds(0);
-      voiceTimerRef.current = setInterval(() => {
-        setRecordingSeconds((prev) => prev + 1);
-      }, 1000);
-    } catch {
-      alert("Không thể kết nối microphone. Vui lòng cấp quyền trong trình duyệt.");
     }
   };
 
@@ -269,7 +232,7 @@ export default function PracticeWorkspaceClient() {
     if (session.currentIndex < session.totalQuestions - 1) {
       handleAttemptNavigate(session.currentIndex + 1);
     } else {
-      session.finishSession();
+      void handleFinishSession();
     }
   };
 
@@ -280,7 +243,7 @@ export default function PracticeWorkspaceClient() {
   };
 
   const handleSubmitForEvaluation = async () => {
-    if (!session.currentQuestion || isEvaluating || voiceRecorder.turnState === "finalizing") return;
+    if (!session.currentQuestion || isEvaluating || voiceRecorder.turnState === "finalizing") return null;
     const qid = session.currentQuestion.question_id;
 
     // Determine quiz correctness
@@ -295,9 +258,11 @@ export default function PracticeWorkspaceClient() {
       const stopped = voiceRecorder.isRecording ? await voiceRecorder.stopRecording() : null;
       const transcript = (stopped?.transcript ?? voiceRecorder.transcript) || session.answers[qid]?.transcript;
       const metrics = stopped?.metrics ?? voiceRecorder.deliveryMetrics ?? session.answers[qid]?.delivery_metrics;
-      const duration = stopped?.recordingSeconds ?? recordingSeconds;
+      const duration = stopped?.recordingSeconds ?? (voiceRecorder.recordingSeconds || recordingSeconds);
       const audioUrl = stopped?.audioUrl ?? recordedAudioUrl;
-      const evalResult = transcript ? await pullQueue.enqueueQuestionEvaluation({
+      const hasWritten = writtenText.trim().length > 0;
+      const useFullPipeline = Boolean(transcript || hasWritten);
+      const evalResult = useFullPipeline ? await pullQueue.enqueueQuestionEvaluation({
         question_id: qid,
         question_text: session.currentQuestion.question_text,
         quiz_answer: selectedOption,
@@ -309,7 +274,6 @@ export default function PracticeWorkspaceClient() {
         audio_duration_seconds: duration,
       }) : await catalogApi.evaluateAnswer(qid, {
         type: "quiz",
-        // Không gửi đáp án mẫu thay cho câu trả lời của ứng viên.
         answer_text: writtenText || "",
         audio_duration_seconds: duration,
         selected_option_id: selectedOption || undefined,
@@ -318,7 +282,7 @@ export default function PracticeWorkspaceClient() {
       });
 
       session.saveAnswer(qid, {
-        mode: transcript ? "all" : "quiz",
+        mode: transcript && hasWritten ? "all" : transcript ? "voice" : hasWritten ? "text" : "quiz",
         selected_option_id: selectedOption,
         written_text: writtenText,
         audio_url: audioUrl,
@@ -329,11 +293,28 @@ export default function PracticeWorkspaceClient() {
       });
 
       if (evalResult) session.saveEvaluation(qid, evalResult);
+      return evalResult || null;
     } catch (err) {
       console.error("Evaluation failed:", err);
+      return null;
     } finally {
       setIsEvaluating(false);
     }
+  };
+
+  const handleFinishSession = async () => {
+    if (isEvaluating) return;
+    const qid = session.currentQuestion?.question_id;
+    const hasUnsavedInput = Boolean(
+      selectedOption || writtenText.trim() || voiceRecorder.isRecording || recordedAudioUrl || voiceRecorder.transcript
+    );
+    if (qid && !session.evaluations[qid] && hasUnsavedInput) {
+      const evalResult = await handleSubmitForEvaluation();
+      const merged = evalResult ? { ...session.evaluations, [qid]: evalResult } : session.evaluations;
+      session.finishSession(merged);
+      return;
+    }
+    session.finishSession();
   };
 
   const handleResetCurrentQuestion = () => {
@@ -341,14 +322,12 @@ export default function PracticeWorkspaceClient() {
     setSelectedOption(null);
     setIsQuizChecked(false);
     setWrittenText("");
-    setIsRecording(false);
     setRecordingSeconds(0);
     setRecordedAudioUrl(null);
     if (session.currentQuestion) {
-      // Clear evaluation in session
       const qid = session.currentQuestion.question_id;
-      const copy = { ...session.evaluations };
-      delete copy[qid];
+      session.clearEvaluation(qid);
+      session.unlockQuestion(qid);
     }
   };
   if (session.voiceStart.blocked) {
@@ -590,12 +569,13 @@ export default function PracticeWorkspaceClient() {
 
           <button
             type="button"
-            onClick={session.finishSession}
+            disabled={isEvaluating}
+            onClick={() => void handleFinishSession()}
             className={styles.btnPrimary}
             style={{ padding: "8px 18px", fontSize: 12 }}
           >
             <CheckCircle2 size={14} />
-            <span>Nộp bài & Tổng kết</span>
+            <span>{isEvaluating ? "Đang chấm bài..." : "Nộp bài & Tổng kết"}</span>
           </button>
         </div>
       </div>
@@ -717,18 +697,21 @@ export default function PracticeWorkspaceClient() {
           )}
         </div>
       </div>
-      {/* INTEGRATED MULTI-MODAL PRACTICE WORKSPACE (15% - 35% - 50%) */}
+      {/* INTEGRATED MULTI-MODAL PRACTICE WORKSPACE */}
       <div className={styles.sessionCard}>
         <div style={{ marginBottom: 18 }}>
           <h3 style={{ fontSize: 18, fontWeight: 800, margin: "0 0 4px", color: "var(--ink)" }}>
             Bài làm đa thức tổng hợp (100% điểm câu hỏi)
           </h3>
           <p style={{ fontSize: 13, color: "var(--ink-soft)", margin: 0 }}>
-            Điểm số câu này được đánh giá dựa trên 3 phần: Trắc nghiệm (15%), {q.question_type === "behavioral" ? "Tự luận STAR (35%)" : "Nội dung trả lời (35%)"} và Ghi âm giọng nói (50%).
+            {q.quiz_data?.options?.length
+              ? `Điểm số câu này được đánh giá dựa trên 3 phần: Trắc nghiệm (15%), ${q.question_type === "behavioral" ? "Tự luận STAR (35%)" : "Nội dung trả lời (35%)"} và Ghi âm giọng nói (50%).`
+              : `Câu hỏi này đánh giá dựa trên 2 phần: ${q.question_type === "behavioral" ? "Tự luận STAR" : "Nội dung trả lời"} và Ghi âm giọng nói trực tiếp.`}
           </p>
         </div>
 
-        {/* SECTION 1: TRẮC NGHIỆM TÌNH HUỐNG (15%) */}
+        {/* SECTION 1: TRẮC NGHIỆM TÌNH HUỐNG (CHỈ HIỆN KHI CÂU HỎI CÓ QUIZ OPTIONS) */}
+        {Boolean(q.quiz_data?.options && q.quiz_data.options.length > 0) && (
         <div className={styles.sectionCardBlock}>
           <div className={styles.sectionBlockHeader}>
             <h4 className={styles.sectionBlockTitle}>
@@ -796,6 +779,7 @@ export default function PracticeWorkspaceClient() {
             </div>
           )}
         </div>
+        )}
 
         {/* SECTION 2: TỰ LUẬN THEO KHUNG STAR (35%) */}
         <div className={styles.sectionCardBlock}>
@@ -873,8 +857,8 @@ export default function PracticeWorkspaceClient() {
             </h4>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <span className={styles.weightBadge}>Trọng số: 50% (50đ)</span>
-              {recordingSeconds >= 5 || recordedAudioUrl ? (
-                <span className={styles.goodTag}><Check size={12} /> Đã ghi âm ({recordingSeconds}s)</span>
+              {(voiceRecorder.isRecording ? voiceRecorder.recordingSeconds : recordingSeconds) >= 5 || recordedAudioUrl ? (
+                <span className={styles.goodTag}><Check size={12} /> Đã ghi âm ({voiceRecorder.isRecording ? voiceRecorder.recordingSeconds : recordingSeconds}s)</span>
               ) : (
                 <span className={styles.warnTag}><AlertTriangle size={12} /> Chưa ghi âm đủ 5s</span>
               )}
@@ -883,7 +867,7 @@ export default function PracticeWorkspaceClient() {
 
           <div className={styles.voiceBox} style={{ margin: 0 }}>
             <div style={{ fontSize: 26, fontWeight: 900, color: "var(--accent-deep)" }}>
-              {formatTimer(recordingSeconds)}
+              {formatTimer(voiceRecorder.isRecording ? voiceRecorder.recordingSeconds : recordingSeconds)}
             </div>
 
             <div className={styles.waveBars}>
@@ -892,7 +876,7 @@ export default function PracticeWorkspaceClient() {
                   key={i}
                   className={styles.waveBar}
                   style={{
-                    height: isRecording ? `${10 + Math.sin(i + recordingSeconds) * 26}px` : "8px",
+                    height: voiceRecorder.isRecording ? `${10 + Math.sin(i + voiceRecorder.recordingSeconds) * 26}px` : "8px",
                   }}
                 />
               ))}
@@ -1191,12 +1175,13 @@ export default function PracticeWorkspaceClient() {
           ) : (
             <button
               type="button"
-              onClick={session.finishSession}
+              disabled={isEvaluating}
+              onClick={() => void handleFinishSession()}
               className={styles.btnPrimary}
               style={{ background: "linear-gradient(135deg, #10b981, #059669)" }}
             >
               <CheckCircle2 size={16} />
-              <span>Nộp bài & Xem tổng kết</span>
+              <span>{isEvaluating ? "Đang chấm bài..." : "Nộp bài & Xem tổng kết"}</span>
             </button>
           )}
         </div>
@@ -1225,7 +1210,7 @@ export default function PracticeWorkspaceClient() {
             </div>
 
             <p style={{ margin: 0, fontSize: 12, color: "var(--ink-muted)", fontStyle: "italic" }}>
-              Bạn có thể ở lại để hoàn thiện nhằm đạt điểm tối đa, hoặc vẫn tiếp tục chuyển câu (bạn có thể quay lại làm bổ sung bất cứ lúc nào).
+              Lưu ý: Khi chuyển sang câu kế tiếp, câu hiện tại sẽ được khóa và gửi chấm tự động. Bạn có thể bấm «Làm lại câu này» sau khi có kết quả nếu muốn thử lại.
             </p>
 
             <div className={styles.modalActions}>

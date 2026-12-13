@@ -52,6 +52,15 @@ export function useQuestionPracticeSession() {
     setLockedQuestionIds((prev) => new Set(prev).add(qid));
   }, []);
 
+  const unlockQuestion = useCallback((qid: number) => {
+    setLockedQuestionIds((prev) => {
+      if (!prev.has(qid)) return prev;
+      const next = new Set(prev);
+      next.delete(qid);
+      return next;
+    });
+  }, []);
+
   // Timer
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
@@ -224,12 +233,22 @@ export function useQuestionPracticeSession() {
     }));
   }, []);
 
-  const finishSession = useCallback(() => {
+  const clearEvaluation = useCallback((questionId: number) => {
+    setEvaluations((prev) => {
+      if (!(questionId in prev)) return prev;
+      const next = { ...prev };
+      delete next[questionId];
+      return next;
+    });
+  }, []);
+
+  const finishSession = useCallback((overrideEvaluations?: Record<number, AIEvaluationResult>) => {
+    const activeEvaluations = overrideEvaluations ?? evaluations;
     setIsFinished(true);
 
     if (questions.length > 0) {
       const qSummaries = questions.map((q) => {
-        const ev = evaluations[q.question_id];
+        const ev = activeEvaluations[q.question_id];
         const mb = ev?.modal_breakdown;
         return {
           question_id: q.question_id,
@@ -243,7 +262,7 @@ export function useQuestionPracticeSession() {
         };
       });
 
-      const evaluatedList = Object.values(evaluations);
+      const evaluatedList = Object.values(activeEvaluations);
       const evaluatedCount = evaluatedList.length;
       const scores = evaluatedList.map((e) => e.score);
       const avgScore = scores.length > 0 ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : 0;
@@ -349,9 +368,11 @@ export function useQuestionPracticeSession() {
     prevQuestion,
     saveAnswer,
     saveEvaluation,
+    clearEvaluation,
     finishSession,
     lockedQuestionIds,
     lockQuestion,
+    unlockQuestion,
     isQuestionLocked: (qid: number) => lockedQuestionIds.has(qid),
     restartSession,
   };
