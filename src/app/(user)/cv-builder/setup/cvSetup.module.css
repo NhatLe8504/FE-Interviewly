@@ -1,6 +1,6 @@
 .page {
   min-height: 100vh;
-  padding: clamp(32px, 5vw, 78px) 20px 110px;
+  padding: clamp(96px, 8vw, 118px) 20px 110px;
   background: radial-gradient(ellipse at 88% 7%, #ecd8c4 0, transparent 34%),
     radial-gradient(ellipse at 5% 70%, #e9ede5 0, transparent 35%), #f8f4ee;
   color: #211914;
@@ -11,7 +11,7 @@
 .back:hover { color: #9e5830; }
 .header { max-width: 740px; margin-bottom: 36px; }
 .kicker, .cardEyebrow { display: inline-flex; align-items: center; gap: 8px; color: #a75d30; font-size: 11px; font-weight: 800; letter-spacing: .13em; }
-.header h1 { margin: 14px 0; font: 400 clamp(38px, 5.1vw, 64px)/1.08 var(--font-editorial, Georgia, serif); letter-spacing: -.045em; }
+.header h1 { margin: 14px 0; font: 400 clamp(38px, 5.1vw, 64px)/1.16 var(--font-cv-editorial, "Times New Roman", serif); letter-spacing: -.02em; }
 .header h1 em { color: #b46a3b; font-weight: 400; }
 .header p { max-width: 650px; margin: 0; color: #665b53; line-height: 1.7; font-size: 15px; }
 .jobTag { display: inline-flex; align-items: center; gap: 10px; max-width: 100%; margin-top: 23px; padding: 10px 15px; border: 1px solid #eadbc9; border-radius: 11px; background: #fffcf8; font-size: 13px; font-weight: 700; }
@@ -22,7 +22,7 @@
 .steps .finishedStep { color: #37634d; background: #e8f0e9; border-color: #cddfce; }
 .statusCard, .form { border: 1px solid #e7ded3; border-radius: 22px; background: #fffcf8; box-shadow: 0 22px 65px rgba(81, 52, 33, .07); }
 .statusCard { min-height: 335px; padding: clamp(32px, 6vw, 65px); display: flex; flex-direction: column; align-items: flex-start; justify-content: center; }
-.statusCard h2, .sectionHeading h2 { margin: 8px 0 12px; font: 400 clamp(27px, 3.2vw, 39px)/1.18 var(--font-editorial, Georgia, serif); letter-spacing: -.03em; }
+.statusCard h2, .sectionHeading h2 { margin: 8px 0 12px; font: 400 clamp(27px, 3.2vw, 39px)/1.22 var(--font-cv-editorial, "Times New Roman", serif); letter-spacing: -.015em; }
 .statusCard p { max-width: 570px; margin: 0; color: #70645a; line-height: 1.7; }
 .orbit { display: grid; place-items: center; width: 68px; height: 68px; margin-bottom: 27px; border-radius: 19px; color: #b66b3b; background: #f7ebde; }
 .spin { animation: spin 1.15s linear infinite; flex: none; }
@@ -37,7 +37,7 @@
 .question { padding: 21px; border: 1px solid #ede5dc; border-radius: 15px; background: #fff; transition: border-color .2s, box-shadow .2s; }
 .question:focus-within { border-color: #c7865b; box-shadow: 0 0 0 3px #f7eadf; }
 .questionTop { display: flex; align-items: baseline; gap: 14px; }
-.questionTop span { color: #ae7046; font: 400 19px var(--font-editorial, Georgia, serif); }
+.questionTop span { color: #ae7046; font: 400 19px var(--font-cv-editorial, "Times New Roman", serif); }
 .questionTop label { font-size: 15px; font-weight: 700; line-height: 1.5; }
 .questionTop small { color: #bd5b43; }
 .hint { margin: 7px 0 12px 36px; color: #8c8076; font-size: 12px; line-height: 1.5; }
@@ -74,7 +74,7 @@
 .error { margin: 15px 0; color: #a3332c; font-size: 13px; line-height: 1.5; }
 .page :is(button, a, textarea):focus-visible { outline: 3px solid #d8884d; outline-offset: 3px; }
 @media (max-width: 700px) {
-  .page { padding: 28px 15px 80px; }
+  .page { padding: 84px 15px 80px; }
   .back { margin-bottom: 27px; }
   .steps { gap: 4px; }
   .steps span { padding: 9px 7px; font-size: 10px; text-align: center; }
